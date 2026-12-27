@@ -6,4 +6,4 @@ T=$(mktemp -d); export KNOKEY_LANG="${KNOKEY_LANG:-zh}"; export KNOKEY_PREFS="kn
 OUT=${1:-$T/pics}; mkdir -p "$OUT" "$T/fake" "$T/home/.claude"; OUT=$(cd "$OUT" && pwd)
 printf '# 原来的规矩\n' > "$T/home/.claude/CLAUDE.md"
 export KNOKEY_BOX="$T/box" KNOKEY_KEYS="$T/keys" KNOKEY_HOME="$T/home" KNOKEY_FAKE="$T/fake" KNOKEY_SNAP="$OUT"
-sh "$(dirname "$0")/build.sh" "$T" debug && "$T/AI-KeyBox.app/Contents/MacOS/Knokey" -AppleLanguages "($([ "$KNOKEY_LANG" = en ] && echo en || echo zh-Hans))"
+sh "$(dirname "$0")/build.sh" "$T" debug && "$T/AI-KeyBox.app/Contents/MacOS/AI KeyBox" -AppleLanguages "($([ "$KNOKEY_LANG" = en ] && echo en || echo zh-Hans))"

@@ -34,7 +34,7 @@ enum Grant {
         let broken = fail(L("软件不完整，请重新安装 AI KeyBox。"))
         if pipes == nil {
             let p = Process(), i = Pipe(), o = Pipe()
-            p.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("Knokey")
+            p.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("AI KeyBox")
             p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
             do { try p.run() } catch { throw broken }
             for h in [i.fileHandleForWriting, o.fileHandleForReading] { _ = fcntl(h.fileDescriptor, F_SETFD, FD_CLOEXEC) }   // 不传给要执行的命令
