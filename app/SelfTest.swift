@@ -243,7 +243,14 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
             x.draw(in: to); NSGraphicsContext.restoreGraphicsState()
         }
-        try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+        // 侧栏的底是透明的，放到深色网页上会透出来，所以垫一层窗口底色
+        let whole = NSRect(origin: .zero, size: r.size)
+        let solid = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: r.pixelsWide, pixelsHigh: r.pixelsHigh, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        solid.size = r.size
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: solid)
+        w.effectiveAppearance.performAsCurrentDrawingAppearance { NSColor.windowBackgroundColor.setFill(); whole.fill() }
+        r.draw(in: whole, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil); NSGraphicsContext.restoreGraphicsState()
+        try? solid.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
     }
 
     @MainActor func lists(_ v: NSView) -> [NSTableView] {
