@@ -125,7 +125,7 @@ It does **not** protect against:
 
 - **A command you approve.** Once it has the secret it can send it anywhere, so read the command first.
 - **An agent you told to stop asking.** It and the programs it runs can use secrets freely. Mark the costly ones “always ask”.
-- **Deliberate evasion of masking.** Printing a secret as base64 gets through.
+- **Deliberate evasion of masking.** Plain, base64 and URL-encoded copies are masked, but reversing a secret, splitting it or printing it as hex gets through.
 - **Misuse of “automatic” secrets.** Any program running under your account can use them.
 - **A tampered tool, or an agent that can see your screen** while the app is showing secrets.
 
