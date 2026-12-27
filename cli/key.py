@@ -824,7 +824,7 @@ def api_list(q):
     out = []
     for c in all_cards():
         out.append(dict(brief(c), 归属=c["f"].get("归属", ""), 文本=mask(" ".join(list(c["f"].values()) + list(c["f"]) + [c["body"]])).lower()))
-    return {"cards": out, "ready": bool(recipients("ask")), "types": list(FIELDS)}
+    return {"cards": out, "ready": bool(recipients("ask")), "types": list(FIELDS), "open": opened() is not None}
 
 
 def api_card(q):
@@ -922,6 +922,62 @@ def api_level(q):
     return api_card(q)
 
 
+def opened():
+    """「全部放行」时改过的卡片。没有打开就是 None。"""
+    p = KEYS / "open-all.json"
+    return json.loads(p.read_text(encoding="utf8")) if p.exists() else None
+
+
+def api_sealed(q):
+    """「问我」类的密文，给桌面软件解锁后一次解开。这里仍然是密文。"""
+    return {"cards": [{"id": c["id"], "values": {n: r["value"] for n, r in stored(c["id"]).items() if r["level"] == "ask"}}
+                      for c in all_cards() if level_of(c) == "问我"], "open": opened() is not None}
+
+
+def api_open_all(q):
+    """全部放行。要带上每张卡的原文，所以只有本人在桌面软件里输过登录密码才做得到。"""
+    todo = [c for c in all_cards() if level_of(c) == "问我"]
+    for c in todo:  # 先全部核对，再动手
+        need = {n for n, r in stored(c["id"]).items() if r["level"] == "ask"}
+        if need != set(q["values"].get(c["id"], {})):
+            raise Stop("「%s」刚有改动，没有放行任何卡片，请再试一次。" % c["f"].get("名称", c["id"]))
+    done = opened() or []
+    for c in todo:
+        have, new = stored(c["id"]), q["values"].get(c["id"], {})
+        if new:
+            cipher = encrypt_checked("auto", new)
+            for n in new:
+                have[n].update(level="auto", value=cipher)
+            write_store(c["id"], have)
+        done.append(c["id"])
+        write_private(KEYS / "open-all.json", json.dumps(done))
+        write_card(c["path"], [(k, "自动" if k == "权限" else v) for k, v in c["f"].items()] + ([] if "权限" in c["f"] else [("权限", "自动")]), c["body"])
+    write_private(KEYS / "open-all.json", json.dumps(done))
+    log("全部放行", "", "%d 张卡片" % len(todo))
+    return {"count": len(todo)}
+
+
+def api_close_all(q):
+    """恢复每次询问。只收紧，不用确认；原来就是自动的不动。"""
+    ids, n = opened() or [], 0
+    for c in all_cards():
+        if c["id"] not in ids or level_of(c) != "自动":
+            continue
+        have = stored(c["id"])
+        for value in {r["value"] for r in have.values() if r["level"] == "auto"}:
+            cipher = encrypt_checked("ask", decrypt_local("auto", value))
+            for r in have.values():
+                if r["value"] == value:
+                    r.update(level="ask", value=cipher)
+        if have:
+            write_store(c["id"], have)
+        write_card(c["path"], [(k, "问我" if k == "权限" else v) for k, v in c["f"].items()], c["body"])
+        n += 1
+    (KEYS / "open-all.json").unlink(missing_ok=True)
+    log("恢复询问", "", "%d 张卡片" % n)
+    return {"count": n}
+
+
 def api_log(q):
     p = BOX / "使用记录.log"
     lines = p.read_text(encoding="utf8").splitlines()[-500:] if p.exists() else []
@@ -935,7 +991,7 @@ def api_note(q):
 
 def cmd_api(args):
     ops = {"list": api_list, "card": api_card, "save": api_save, "new": api_new, "set": api_set, "forget": api_forget,
-           "level": api_level, "log": api_log, "note": api_note}
+           "level": api_level, "sealed": api_sealed, "open_all": api_open_all, "close_all": api_close_all, "log": api_log, "note": api_note}
     try:
         if len(args) != 1 or args[0] not in ops:
             raise Stop("没有这个接口。")
@@ -968,8 +1024,10 @@ def new_card(cid, kind, name):
     p = BOX / "卡片" / (cid + ".md")
     if p.exists():
         raise Stop("已经有这张卡片：%s" % cid)
-    p.write_text("---\n名称: %s\n类型: %s\n环境: \n归属: 个人\n权限: 问我\n%s核验: %s\n---\n\n用途和注意事项写在这里。\n" % (
-        name.replace("\n", " "), kind, FIELDS[kind], datetime.date.today().isoformat()), encoding="utf8")
+    p.write_text("---\n名称: %s\n类型: %s\n环境: \n归属: 个人\n权限: %s\n%s核验: %s\n---\n\n用途和注意事项写在这里。\n" % (
+        name.replace("\n", " "), kind, "问我" if opened() is None else "自动", FIELDS[kind], datetime.date.today().isoformat()), encoding="utf8")
+    if opened() is not None:  # 全部放行期间新建的，关掉时一起恢复
+        write_private(KEYS / "open-all.json", json.dumps(opened() + [cid]))
     return p
 
 

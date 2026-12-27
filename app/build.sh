@@ -1,28 +1,49 @@
 #!/bin/sh
-# 编译 Knokey.app。用法：sh app/build.sh <输出目录> [debug]，装进「应用程序」就写 /Applications
+# 编译 Knokey.app。用法：sh app/build.sh <输出目录> [debug]
+# 设了 KNOKEY_SIGN（钥匙串里的 Developer ID 证书名）就正式签名，没设就用本机临时签名。
 set -e
 cd "$(dirname "$0")"
-APP="$1/Knokey.app"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-FLAGS="-O"; SRC="Knokey.swift Vault.swift"
-[ "$2" = debug ] && { FLAGS="-Onone -D DEBUG"; SRC="Knokey.swift Vault.swift SelfTest.swift"; }
-swiftc $FLAGS -swift-version 5 -enable-bare-slash-regex -parse-as-library -target arm64-apple-macos15.0 $SRC -o "$APP/Contents/MacOS/Knokey"
-cp icon.icns "$APP/Contents/Resources/icon.icns"
-cat > "$APP/Contents/Info.plist" <<P
+VERSION=1.6.1; BUILD=8
+APP="$1/Knokey.app"; mkdir -p "$1"; T=$(mktemp -d "$1/.build.XXXXXX"); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/Knokey.app/Contents/MacOS" "$T/Knokey.app/Contents/Resources" "$T/Knokey.app/Contents/Helpers"; C="$T/Knokey.app/Contents"
+FLAGS="-O"; SRC="Knokey.swift Setup.swift Settings.swift Vault.swift ../core/Age.swift"
+[ "$2" = debug ] && { FLAGS="-Onone -D DEBUG"; SRC="$SRC SelfTest.swift"; }
+CORE="../core/Age.swift ../core/Box.swift ../core/Ops.swift ../core/Extras.swift ../core/Grant.swift ../core/main.swift"
+swiftc $FLAGS -swift-version 5 -enable-bare-slash-regex -parse-as-library -target arm64-apple-macos15.0 $SRC -o "$C/MacOS/Knokey" & A=$!
+swiftc $FLAGS -swift-version 5 -target arm64-apple-macos15.0 $CORE -o "$C/Helpers/key" & B=$!
+if [ "$2" = debug ]; then sh ../core/keeper/build.sh "$C/Helpers/Knokey" debug; else
+  [ -f ../core/keeper/Knokey ] || sh ../core/keeper/build.sh ../core/keeper/Knokey   # 只编译一次，以后原样带上：内容一变，已有的授权就失效
+  cp ../core/keeper/Knokey "$C/Helpers/Knokey"
+fi
+wait $A; wait $B
+[ "$2" = debug ] || strip -x "$C/MacOS/Knokey" "$C/Helpers/key"
+cp icon.icns "$C/Resources/icon.icns"
+cat > "$C/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>Knokey</string>
 <key>CFBundleDisplayName</key><string>Knokey</string>
-<key>CFBundleIdentifier</key><string>io.github.tgwind.knokey</string>
+<key>CFBundleIdentifier</key><string>io.github.tgwind.knokey$([ "$2" = debug ] && echo .selftest)</string>
 <key>CFBundleExecutable</key><string>Knokey</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$BUILD</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>io.github.tgwind.knokey</string><key>CFBundleURLSchemes</key><array><string>knokey$([ "$2" = debug ] && echo -selftest)</string></array></dict></array>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 P
-codesign --force --sign - "$APP" 2>/dev/null
+STAMP="--timestamp"; [ -n "$KNOKEY_SIGN" ] || STAMP="--timestamp=none"
+[ -z "$KNOKEY_SIGN" ] || codesign --force --options runtime $STAMP --identifier io.github.tgwind.knokey.grant --sign "$KNOKEY_SIGN" "$C/Helpers/Knokey"   # 有证书后认的是开发者，更新也不失效
+for x in "$C/Helpers/key" "$T/Knokey.app"; do
+  codesign --force --options runtime $STAMP --identifier "io.github.tgwind.knokey$([ "$x" = "$C/Helpers/key" ] && echo .key)" --sign "${KNOKEY_SIGN:--}" "$x" 2>/dev/null
+done
+codesign --verify --strict --deep "$T/Knokey.app"
+# 整个换掉，不在原地改：正在运行的旧版不受影响
+[ -e "$APP" ] && mv "$APP" "$T/old.app"
+mv "$T/Knokey.app" "$APP"
 echo "已编译：$APP"

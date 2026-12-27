@@ -1,4 +1,4 @@
-// Knokey 的桌面管理软件。不联网、不开端口，读写都走本机的 key 命令。
+// Knokey 的桌面管理软件。不联网、不开端口，读写都走自带的 key 命令。
 import SwiftUI
 import AppKit
 import LocalAuthentication
@@ -9,9 +9,28 @@ struct Brief: Codable, Identifiable, Hashable {
     let id, 名称, 类型, 环境, 权限, 地址, 归属, 文本: String
     let 缺密钥: [String]
 }
-struct ListReply: Codable { let cards: [Brief]; let ready: Bool; let types: [String] }
+struct ListReply: Codable { let cards: [Brief]; let ready, other: Bool; let types: [String]; let open: Bool }
+struct Count: Codable { let count: Int }
 struct Secret: Codable, Hashable { let name: String; let stored: Bool; let level, date, cipher: String }
 struct Card: Codable { let id, rev, 权限, body: String; let fields: [[String]]; let secrets: [Secret] }
+extension Card {
+    func value(_ k: String) -> String { fields.first { $0[0] == k }?[1] ?? "" }
+    var canConnect: Bool { !value("host").isEmpty && (value("类型") == "服务器" ? !value("user").isEmpty : value("类型") == "数据库" && !value("引擎").isEmpty) }
+    /// 大卡片上的地址：服务器用平常的 22 端口时不写。
+    var line: String {
+        let h = value("host"), u = value("user"), p = value("port"); guard !h.isEmpty else { return value("网址").isEmpty ? value("控制台") : value("网址") }
+        return (u.isEmpty ? "" : u + "@") + h + (p.isEmpty || (p == "22" && value("类型") == "服务器") ? "" : ":" + p)
+    }
+}
+struct CommandPath: Codable { let path: String }
+enum Prefs {
+    #if DEBUG
+    static let name = ProcessInfo.processInfo.environment["KNOKEY_PREFS"] ?? "knokey.selftest", all = UserDefaults(suiteName: name)!   // 自检不动用户的设置
+    #else
+    static let all = UserDefaults.standard
+    #endif
+    static var unlockAtOpen: Bool { get { all.object(forKey: "unlockAtOpen") as? Bool ?? true } set { all.set(newValue, forKey: "unlockAtOpen") } }
+}
 struct LogLine: Codable, Hashable { let 时间, 谁, 动作, 卡片, 详情: String }
 struct LogReply: Codable { let log: [LogLine] }
 struct Flag: Codable { let error, warn: String? }
@@ -23,43 +42,45 @@ struct Draft { var rev: String; var fields: [Field]; var body: String; var dirty
 
 enum Local {
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
+    static let key = Bundle.main.bundlePath + "/Contents/Helpers/key"   // 随软件一起装，不依赖别的东西
     #if DEBUG
-    static let key = ProcessInfo.processInfo.environment["KNOKEY_BACKEND"] ?? home + "/.local/bin/key"
-    static let box = ProcessInfo.processInfo.environment["KNOKEY_BOX"] ?? home + "/Knokey"
-    static let keys = URL(fileURLWithPath: box).deletingLastPathComponent().path + "/keys"
+    static let env = ProcessInfo.processInfo.environment
+    static let keys = env["KNOKEY_KEYS"] ?? "/nonexistent"
+    static let first = env["KNOKEY_BOX"] ?? "/nonexistent"
     static var authenticate = Vault.authenticate   // 自检时换掉，不弹窗
     #else
     static let keys = home + "/.config/knokey"
+    static let first = home + "/Knokey"
     static func authenticate() async throws -> LAContext { try await Vault.authenticate() }
-    static let key = home + "/.local/bin/key"
-    static let box = (try? String(contentsOfFile: home + "/.config/knokey/box", encoding: .utf8))?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? home + "/Knokey"
     #endif
+    static let program = Bundle.main.executablePath ?? ""
+    static let started = stamp(program)
+    /// 文件换过没有。软件更新是整个换掉，编号会变。
+    static func stamp(_ p: String) -> String {
+        let a = try? FileManager.default.attributesOfItem(atPath: p)
+        return "\(a?[.systemFileNumber] ?? 0)/\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+    }
+    static var box: String {
+        (try? String(contentsOfFile: keys + "/box", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? first
+    }
 
-    static func run(_ tool: String, _ args: [String], input: Data = Data()) async throws -> (Int32, Data) {
+    static func run(_ args: [String], input: Data) async throws -> Data {
         try await Task.detached {
             let p = Process(), i = Pipe(), o = Pipe()
-            p.executableURL = URL(fileURLWithPath: tool)
-            p.arguments = args
-            var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("FNOX_") }
-            env["PATH"] = home + "/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-            env["LANG"] = "zh_CN.UTF-8"; env["PYTHONUTF8"] = "1"
-            env["FNOX_CONFIG_DIR"] = home + "/.config/knokey/no-global"
-            env["FNOX_DAEMON"] = "off"; env["FNOX_AUDIT"] = "off"
-            p.environment = env
+            p.executableURL = URL(fileURLWithPath: key); p.arguments = args
             p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
-            do { try p.run() } catch { throw Oops(text: "找不到 \(tool)，请确认 key 命令还在。") }
-            i.fileHandleForWriting.write(input)
+            do { try p.run() } catch { throw Oops(text: "软件不完整，请重新安装 Knokey。") }
+            try? i.fileHandleForWriting.write(contentsOf: input)
             try? i.fileHandleForWriting.close()
             let d = o.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
-            return (p.terminationStatus, d)
+            return d
         }.value
     }
 
     static func api(_ op: String, _ body: [String: Any] = [:]) async throws -> Data {
-        let (_, d) = try await run(key, ["api", op], input: JSONSerialization.data(withJSONObject: body))
-        guard let f = try? JSONDecoder().decode(Flag.self, from: d) else { throw Oops(text: "key 命令没有正常返回，请在终端运行 key find 看看。") }
+        let d = try await run(["api", op], input: JSONSerialization.data(withJSONObject: body))
+        guard let f = try? JSONDecoder().decode(Flag.self, from: d) else { throw Oops(text: "没有正常返回，请退出 Knokey 再打开。") }
         if let e = f.error { throw Oops(text: e) }
         return d
     }
@@ -75,6 +96,20 @@ enum Local {
     static var clearAfter = 30.0
     @Published var cards: [Brief] = []
     @Published var ready = true
+    @Published var other = false     // 有从别的 Mac 拷来的数据，还没有在这台启用
+    @Published var setup = false     // 正在做首次设置
+    @Published var agents: [AgentRow] = []
+    @Published var allOpen = false   // 旧版的「全部放行」还开着
+    @Published var expired = false   // 授权过，但软件更新后失效了
+    @Published var before: [String] = []   // 失效前授权过谁，可以一次重新打开
+    @Published var updated = false   // 磁盘上的软件已经换成新版，现在跑的还是旧版
+    @Published var page = Page.agent
+    @Published var goTo: String?     // 别处要求打开的卡片
+    /// knokey://card/编号：Agent 请用户看密码时，直接翻到那张卡。只翻页，不带任何内容。
+    func handle(_ u: URL) {
+        guard u.scheme == "knokey", u.host() == "card", let id = u.pathComponents.last, cards.isEmpty || cards.contains(where: { $0.id == id }) else { return }
+        goTo = id
+    }
     @Published var types: [String] = []
     @Published var card: Card?
     @Published var drafts: [String: Draft] = [:]
@@ -86,7 +121,19 @@ enum Local {
     @Published var vault: Vault?                 // 解锁后才有；满 1 小时、手动锁定或退出软件时清掉
     @Published var plain: [String: String] = [:]  // 当前卡片的明文，只在内存里
     private var stamp = ""
-    static var unlockFor = 3600.0
+    /// 明文显示多久。用户在设置里选，默认 1 小时。
+    static var unlockFor: Double {
+        get { let v = Prefs.all.double(forKey: "unlockFor"); return v > 0 ? v : 3600 }
+        set { Prefs.all.set(newValue, forKey: "unlockFor") }
+    }
+    func setUnlockFor(_ s: Double) { Store.unlockFor = s; objectWillChange.send(); if vault != nil { countdown() } }
+    private func countdown() {
+        until = .now + .seconds(Store.unlockFor); expiry?.cancel()
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Store.unlockFor), clock: .continuous)
+            if !Task.isCancelled { self?.lock() }
+        }
+    }
     private var until = ContinuousClock.now       // 睡眠的时间也算在内
     private var expiry: Task<Void, Never>?
 
@@ -99,9 +146,10 @@ enum Local {
         let now = currentStamp()   // 先记版本再读，读的途中又有改动时，下次还会更新
         do {
             let r: ListReply = try await Local.get("list")
-            cards = r.cards; ready = r.ready; types = r.types
+            cards = r.cards; ready = r.ready; other = r.other; if !r.ready { setup = true }; types = r.types; allOpen = r.open
             let l: LogReply = try await Local.get("log")
             log = l.log
+            await loadAgents()
             stamp = now
         } catch { message = error.localizedDescription }
     }
@@ -109,7 +157,7 @@ enum Local {
     /// AI 或命令行改了卡片时，软件自动跟上。
     private func currentStamp() -> String {
         let fm = FileManager.default
-        return ["卡片", "密文"].flatMap { d in
+        return Local.stamp(Local.keys + "/grant.json") + ["卡片", "密文"].flatMap { d in
             ((try? fm.contentsOfDirectory(atPath: "\(Local.box)/\(d)")) ?? []).filter { !$0.hasPrefix("tmp") && !$0.hasPrefix(".") }.sorted().map { f in
                 let a = try? fm.attributesOfItem(atPath: "\(Local.box)/\(d)/\(f)")
                 return "\(f)\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
@@ -117,6 +165,7 @@ enum Local {
         }.joined()
     }
     func refreshIfChanged() async {
+        if !updated, Local.stamp(Local.program) != Local.started { updated = true }
         guard !busy, currentStamp() != stamp else { return }
         await reload()
         if let id = card?.id { await open(id) }
@@ -173,30 +222,57 @@ enum Local {
         }
         plain = out
     }
-    /// 输一次登录密码，1 小时内所有卡片都直接显示明文。
+    /// 输一次登录密码，设定的时间内所有卡片都直接显示明文。
     func unlock() async {
         if vault != nil, ContinuousClock.now >= until { lock() }
         guard vault == nil else { return }
         do {
             let c = try await Local.authenticate()
             vault = try Vault(folder: Local.keys, context: c)
-            until = .now + .seconds(Store.unlockFor)
-            expiry = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Store.unlockFor), clock: .continuous)
-                if !Task.isCancelled { self?.lock() }
-            }
+            countdown()
             decrypt()
             c.interactionNotAllowed = true   // 之后凭据失效就报错，不连环弹窗
         } catch { if error.localizedDescription != "已取消" { message = error.localizedDescription }; return }
         guard vault != nil else { return }
-        _ = try? await Local.api("note", ["action": "本人解锁", "detail": "1 小时内显示明文"])
+        _ = try? await Local.api("note", ["action": "本人解锁", "detail": "\(Int(Store.unlockFor / 60)) 分钟内显示明文"])
         if let l: LogReply = try? await Local.get("log") { log = l.log }
     }
     func lock() { expiry?.cancel(); expiry = nil; vault = nil; plain = [:] }
+    func closeAll() async { await attempt { let n: Count = try await Local.get("close_all"); toast = "已恢复询问 \(n.count) 张" }; await reload(); if let id = card?.id { await open(id) } }
     func copySecret(_ name: String) async {
         await unlock()
         guard let v = plain[name] else { return }
         Store.copy(v); toast = "已拷贝"
+    }
+
+    /// 最近真正用过的，新的在前。
+    var recent: [String] {
+        var out: [String] = []
+        for l in log where ["run", "connect", "弹窗显示", "本人复制"].contains(l.动作) { for i in l.卡片.split(separator: ",").map(String.init) where !out.contains(i) { out.append(i) } }
+        return Array(out.prefix(20))
+    }
+    /// 给开发者直接用的命令。拷贝时顺便装好命令入口。
+    nonisolated static let cmd = "~/.local/bin/key"
+    func command(_ c: Card, _ path: String = Store.cmd) -> String { c.canConnect ? "\(path) connect \(c.id)" : "\(path) run \(c.id) -- " }
+    func copyCommand(_ c: Card) async {
+        await attempt { let p: CommandPath = try await Local.get("command"); Store.copyPlain(command(c, p.path)); toast = "已拷贝" }
+    }
+    /// 写一个用完即删的脚本，交给用户默认的终端打开。
+    static func script(_ id: String, folder: String = NSTemporaryDirectory()) throws -> URL {
+        let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let u = URL(fileURLWithPath: folder).appendingPathComponent("Knokey-\(UUID().uuidString.prefix(8)).command")
+        let ok = FileManager.default.createFile(atPath: u.path, contents: Data("#!/bin/zsh\nrm -f -- \"$0\"\nclear\nexec \(q(Local.key)) connect \(q(id))\n".utf8), attributes: [.posixPermissions: 0o700])
+        guard ok else { throw Oops(text: "打不开终端。") }
+        return u
+    }
+    func openTerminal(_ c: Card) async { await attempt { guard NSWorkspace.shared.open(try Store.script(c.id)) else { throw Oops(text: "打不开终端。") } } }
+
+    /// 更新后重新打开自己。
+    func relaunch() {
+        guard !drafts.values.contains(where: \.dirty) else { message = "有没保存的修改，请先保存。"; return }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+        do { try p.run(); NSApp.terminate(nil) } catch { message = "请按 ⌘Q 退出，再打开 Knokey。" }
     }
 
     static func copyPlain(_ v: String) { board.clearContents(); board.setString(v, forType: .string) }
@@ -218,7 +294,7 @@ let kinds: [String: Kind] = [
     "环境配置": Kind(icon: "slider.horizontal.3", color: .orange), "数据库": Kind(icon: "cylinder.split.1x2.fill", color: .purple),
     "云账号": Kind(icon: "cloud.fill", color: .cyan), "Webhook": Kind(icon: "bell.fill", color: .pink), "网页账号": Kind(icon: "globe", color: .green)]
 let levels: [(id: String, name: String, icon: String, color: Color)] = [
-    ("自动", "自动", "bolt.fill", .green), ("问我", "每次问我", "hand.raised.fill", .secondary), ("禁止", "禁止", "nosign", .red)]
+    ("自动", "自动", "bolt.fill", .green), ("问我", "询问", "hand.raised.fill", .secondary), ("必问", "每次必问", "hand.raised.fill", .orange), ("禁止", "禁止", "nosign", .red)]
 let headKeys = ["名称", "类型", "环境", "归属"]
 
 /// 常见字段给人看的名字；AI 和命令行仍用原名。
@@ -243,9 +319,9 @@ struct Tile: View {
 }
 
 enum Filter: Hashable {
-    case all, missing, type(String), owner(String)
+    case all, recent, missing, type(String), owner(String)
     var title: String {
-        switch self { case .all: "全部"; case .missing: "待填写"; case .type(let t): t; case .owner(let o): o }
+        switch self { case .all: "全部"; case .recent: "最近使用"; case .missing: "待填写"; case .type(let t): t; case .owner(let o): o }
     }
 }
 
@@ -256,20 +332,34 @@ struct MainView: View {
     @State var search = ""
     @State var adding = false
     @State var showLog = false
+    @FocusState var finding: Bool
     let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
     func hit(_ c: Brief, _ f: Filter) -> Bool {
         switch f {
         case .all: true
+        case .recent: recent.contains(c.id)
         case .missing: !c.缺密钥.isEmpty
         case .type(let t): c.类型 == t
         case .owner(let o): c.归属 == o
         }
     }
+    var recent: [String] { store.recent }
     var shown: [Brief] {
         let words = search.lowercased().split(separator: " ")
-        return store.cards.filter { c in (words.isEmpty ? hit(c, filter ?? .all) : true) && words.allSatisfy { (c.文本 + c.id).contains($0) } }
+        let all = store.cards.filter { c in (words.isEmpty ? hit(c, filter ?? .all) : true) && words.allSatisfy { (c.文本 + c.id).contains($0) } }
             .sorted { $0.名称.localizedStandardCompare($1.名称) == .orderedAscending }
+        if !words.isEmpty {   // 名称或编号对上的排前面
+            let top = { (c: Brief) in words.allSatisfy { (c.名称.lowercased() + " " + c.id).contains($0) } }
+            return all.filter(top) + all.filter { !top($0) }
+        }
+        let r = recent
+        return filter == .recent ? all.sorted { r.firstIndex(of: $0.id)! < r.firstIndex(of: $1.id)! } : all
+    }
+    func jump() {
+        guard let id = store.goTo, store.cards.contains(where: { $0.id == id }) else { return }
+        store.goTo = nil; search = ""; filter = .all; selected = id
+        Task { await store.open(id); await store.unlock() }
     }
     func count(_ f: Filter) -> Int { store.cards.filter { hit($0, f) }.count }
 
@@ -277,6 +367,7 @@ struct MainView: View {
         NavigationSplitView {
             List(selection: $filter) {
                 Label("全部", systemImage: "tray.full").badge(store.cards.count).tag(Filter.all)
+                if !recent.isEmpty { Label("最近使用", systemImage: "clock.arrow.circlepath").tag(Filter.recent) }
                 if count(.missing) > 0 { Label("待填写", systemImage: "exclamationmark.circle").badge(count(.missing)).tag(Filter.missing) }
                 Section("类型") {
                     ForEach(store.types.filter { count(.type($0)) > 0 }, id: \.self) { t in
@@ -290,24 +381,29 @@ struct MainView: View {
                 }
             }
             .searchable(text: $search, placement: .sidebar, prompt: "搜索")
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190)
+            .searchFocused($finding)
+            .safeAreaInset(edge: .bottom) { StatusBar() }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
         } content: {
             List(shown, selection: $selected) { c in
-                HStack(spacing: 10) {
-                    Tile(type: c.类型)
-                    Text(c.名称).lineLimit(1)
+                HStack(spacing: 12) {
+                    Tile(type: c.类型, size: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.名称).font(.body.weight(.medium)).lineLimit(1)
+                        Text(c.地址.isEmpty ? c.类型 : c.地址).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
                     Spacer(minLength: 4)
                     if store.drafts[c.id]?.dirty == true { Circle().fill(.blue).frame(width: 7, height: 7).help("未保存") }
                     if !c.缺密钥.isEmpty { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help("待填写") }
-                    if let l = levels.first(where: { $0.id == c.权限 }) {
+                    if let l = levels.first(where: { $0.id == c.权限 }), l.id != "问我" {   // 平常的不标，只标例外
                         Image(systemName: l.icon).font(.caption).foregroundStyle(l.color).frame(width: 16).help("AI 使用：\(l.name)").accessibilityLabel(l.name)
                     }
                 }
-                .padding(.vertical, 5).tag(c.id)
+                .padding(.vertical, 7).listRowSeparator(.hidden).tag(c.id)
             }
             .overlay { if shown.isEmpty { ContentUnavailableView(search.isEmpty ? "没有卡片" : "无结果", systemImage: "magnifyingglass") } }
             .navigationTitle(search.isEmpty ? (filter ?? .all).title : "搜索")
-            .navigationSplitViewColumnWidth(min: 250, ideal: 290)
+            .navigationSplitViewColumnWidth(min: 270, ideal: 310)
             .toolbar {
                 Button { showLog = true } label: { Label("使用记录", systemImage: "clock") }.help("使用记录")
                 Button { adding = true } label: { Label("新建", systemImage: "plus") }.keyboardShortcut("n").help("新建")
@@ -315,14 +411,16 @@ struct MainView: View {
         } detail: {
             if let id = selected, let c = store.card, c.id == id {
                 DetailView(card: c).id(id)
-            } else if !store.ready {
-                ContentUnavailableView("尚未启用", systemImage: "key", description: Text("在终端运行 key init"))
             } else {
                 Color.clear
             }
         }
-        .task { await store.reload(); if selected == nil { selected = shown.first?.id }; if store.ready { await store.unlock() } }
+        .task { await store.reload(); if selected == nil { selected = shown.first?.id }; if !store.setup, !store.cards.isEmpty, Prefs.unlockAtOpen { await store.unlock() } }
+        .onChange(of: store.goTo, initial: true) { _, _ in jump() }
+        .onChange(of: store.cards.isEmpty) { _, _ in jump() }
         .onChange(of: selected) { _, id in if let id { Task { await store.open(id) } } }
+        .onChange(of: search) { _, s in if !s.isEmpty, let f = shown.first?.id { selected = f } }
+        .background { Button("查找") { finding = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
         .onReceive(timer) { _ in Task { await store.refreshIfChanged() } }
         .sheet(isPresented: $adding) { NewCardView { id in selected = id; filter = .all; search = ""; store.editing.insert(id) } }
         .sheet(isPresented: $showLog) { LogView(only: nil) }
@@ -334,6 +432,31 @@ struct MainView: View {
                     .task(id: t) { try? await Task.sleep(for: .seconds(1.6)); if store.toast == t { withAnimation { store.toast = nil } } }
             }
         }
+    }
+}
+
+/// 侧栏底部只有一行：有事说事，没事就是设置入口。
+struct StatusBar: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.openSettings) var openSettings
+    var state: (text: String, icon: String, warn: Bool) {
+        if store.updated { return ("已更新，点此重新打开", "arrow.clockwise.circle.fill", true) }
+        if store.expired { return ("免询问已失效", "exclamationmark.triangle.fill", true) }
+        if store.allOpen { return ("所有程序免询问", "exclamationmark.triangle.fill", true) }
+        let on = store.agents.filter(\.granted).map(\.name)
+        return on.isEmpty ? ("设置", "gearshape", false) : (on.count == 1 ? "\(on[0]) 免询问" : "\(on.count) 个 Agent 免询问", "gearshape", false)
+    }
+    var body: some View {
+        let s = state
+        Button {
+            if store.updated { store.relaunch() } else { store.page = .agent; openSettings() }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: s.icon).foregroundStyle(s.warn ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                Text(s.text).lineLimit(1).foregroundStyle(s.warn ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(store.updated ? "重新打开 Knokey" : "打开设置")
     }
 }
 
@@ -350,15 +473,18 @@ struct DetailView: View {
     var draft: Binding<Draft> {
         Binding(get: { store.drafts[card.id] ?? Store.draft(card) }, set: { var d = $0; d.dirty = true; store.drafts[card.id] = d })
     }
-    func value(_ k: String) -> String { card.fields.first { $0[0] == k }?[1] ?? "" }
+    func value(_ k: String) -> String { card.value(k) }
     func finish(force: Bool = false) {
         guard store.drafts[card.id]?.dirty == true else { store.editing.remove(card.id); return }
         Task { warn = await store.save(card.id, force: force) != nil }
     }
 
+    @ViewBuilder var content: some View {
+        if editing { Form { editor }.formStyle(.grouped).frame(maxWidth: 760) } else { reader }
+    }
     var body: some View {
-        Form { if editing { editor } else { reader } }
-            .formStyle(.grouped)
+        content
+            .frame(maxWidth: .infinity)
             .navigationTitle("")
             .disabled(store.busy)
             .toolbar {
@@ -386,83 +512,118 @@ struct DetailView: View {
             } message: { Text("AI 能看到这里。密码请存为密钥。") }
     }
 
-    // 平时只看
-    @ViewBuilder var reader: some View {
-        Section {
-            HStack(spacing: 14) {
-                Tile(type: value("类型"), size: 52)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(value("名称")).font(.title2.weight(.semibold)).textSelection(.enabled)
-                    Text([value("类型"), value("环境"), value("归属")].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(.secondary)
-                }
-            }.padding(.vertical, 6)
+    // 平时只看：最上面一张大卡片说清是什么、在哪、怎么连，下面才是细节
+    var reader: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 34) {
+                VStack(alignment: .leading, spacing: 18) { hero; if card.权限 != "禁止", card.canConnect || !card.secrets.isEmpty { actions } }
+                if !card.secrets.isEmpty { secrets }
+                if !info.isEmpty { block("信息") { ForEach(info, id: \.self) { f in row(label(f[0])) { infoValue(f[1]) }.contextMenu { Button("拷贝") { copy(f[1]) } } } } }
+                if !card.body.isEmpty { block("说明") { note } }
+                block("AI 使用") { access }
+            }
+            .frame(maxWidth: 700).padding(.horizontal, 36).padding(.top, 20).padding(.bottom, 44).frame(maxWidth: .infinity)
         }
-        let who = card.fields.filter { ["账号", "user"].contains($0[0]) && !$0[1].isEmpty }
-        if !card.secrets.isEmpty {
-            Section {
-                ForEach(who, id: \.self) { f in
-                    LabeledContent(label(f[0])) {
-                        HStack(spacing: 10) {
-                            Text(f[1]).textSelection(.enabled).foregroundStyle(.primary)
-                            Button { Store.copyPlain(f[1]); store.toast = "已拷贝" } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("拷贝")
-                        }
-                    }
+    }
+    func copy(_ v: String) { Store.copyPlain(v); store.toast = "已拷贝" }
+    var hero: some View {
+        let k = kinds[value("类型")] ?? Kind(icon: "doc.fill", color: .gray)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: k.icon).font(.title3.weight(.semibold))
+                Text([value("类型"), value("环境"), value("归属")].filter { !$0.isEmpty }.joined(separator: " · ")).font(.callout.weight(.medium))
+            }.opacity(0.85)
+            Spacer(minLength: 40)
+            Text(value("名称")).font(.system(size: 32, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6).textSelection(.enabled)
+            if !card.line.isEmpty {
+                HStack(spacing: 12) {
+                    Text(card.line).font(.system(size: 17, design: .monospaced)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    Button { copy(card.line) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain).help("拷贝").accessibilityLabel("拷贝地址")
+                }.padding(.top, 8).opacity(0.92)
+                .contextMenu { if !value("host").isEmpty { Button("只拷贝地址") { copy(value("host")) } } }
+            }
+        }
+        .foregroundStyle(.white).padding(26).frame(maxWidth: .infinity, minHeight: 190, alignment: .leading)
+        .background(LinearGradient(colors: [k.color.mix(with: .black, by: 0.28), k.color.mix(with: .black, by: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+    var actions: some View {
+        HStack(spacing: 12) {
+            if card.canConnect { Button { Task { await store.openTerminal(card) } } label: { Label("在终端连接", systemImage: "terminal").padding(.horizontal, 8) }.buttonStyle(.borderedProminent) }
+            Button { Task { await store.copyCommand(card) } } label: { Label("拷贝命令", systemImage: "doc.on.doc").padding(.horizontal, 8) }.buttonStyle(.bordered).help(store.command(card))
+            Text(store.command(card)).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        }.controlSize(.extraLarge)
+    }
+    var who: [[String]] { card.secrets.isEmpty ? [] : card.fields.filter { ["账号", "user"].contains($0[0]) && !$0[1].isEmpty } }
+    var info: [[String]] {
+        let shown = Set(headKeys + (value("host").isEmpty ? [] : ["host"] + (card.line.hasSuffix(":" + value("port")) || value("port") == "22" ? ["port"] : [])))
+        return card.fields.filter { f in !shown.contains(f[0]) && !f[1].isEmpty && !who.contains(f) }
+    }
+    var secrets: some View {
+        block(who.isEmpty ? "密钥" : "登录", trailing: {
+            if store.vault == nil && card.secrets.contains(where: \.stored) { Button("显示明文") { Task { await store.unlock() } }.buttonStyle(.borderless).foregroundStyle(.tint) }
+        }) {
+            ForEach(who, id: \.self) { f in row(label(f[0])) { Text(f[1]).textSelection(.enabled); copyButton("拷贝\(label(f[0]))") { copy(f[1]) } } }
+            ForEach(card.secrets, id: \.self) { s in
+                row(label(s.name), label(s.name) == s.name ? nil : s.name) {   // 开发时要知道环境变量名
+                    if s.stored {
+                        if let v = store.plain[s.name] {
+                            Text(v).font(.body.monospaced()).textSelection(.enabled).multilineTextAlignment(v.contains("\n") ? .leading : .trailing).accessibilityHidden(true)
+                        } else { Text("••••••••").foregroundStyle(.secondary).accessibilityLabel("已隐藏") }
+                        copyButton("拷贝\(label(s.name))") { Task { await store.copySecret(s.name) } }
+                    } else { Button("填写") { filling = Filling(name: s.name) }.buttonStyle(.borderless).foregroundStyle(.tint) }
                 }
-                ForEach(card.secrets, id: \.self) { s in
-                    LabeledContent(label(s.name)) {
-                        if s.stored {
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                if let v = store.plain[s.name] {
-                                    Text(v).font(.body.monospaced()).textSelection(.enabled).foregroundStyle(.primary)
-                                        .multilineTextAlignment(v.contains("\n") ? .leading : .trailing).accessibilityHidden(true)
-                                } else {
-                                    Text("••••••••").foregroundStyle(.secondary).accessibilityLabel("已隐藏")
-                                }
-                                Button { Task { await store.copySecret(s.name) } } label: { Image(systemName: "doc.on.doc") }
-                                    .buttonStyle(.borderless).help("拷贝").accessibilityLabel("拷贝\(label(s.name))")
-                            }
-                        } else {
-                            Button("填写") { filling = Filling(name: s.name) }.buttonStyle(.borderless).foregroundStyle(.tint)
-                        }
-                    }
-                    .help(s.name)
-                    .contextMenu {
-                        if s.stored { Button("更换…") { filling = Filling(name: s.name) } }
-                        Button("删除…", role: .destructive) { deleting = s }
-                    }
-                }
-            } header: {
-                HStack {
-                    Text(who.isEmpty ? "密钥" : "登录")
-                    Spacer()
-                    if store.vault == nil && card.secrets.contains(where: \.stored) {
-                        Button("显示明文") { Task { await store.unlock() } }.buttonStyle(.borderless).foregroundStyle(.tint).font(.callout)
-                    }
+                .contextMenu {
+                    Button("拷贝变量名") { copy(s.name) }
+                    if s.stored { Button("更换…") { filling = Filling(name: s.name) } }
+                    Button("删除…", role: .destructive) { deleting = s }
                 }
             }
         }
-        Section {
+    }
+    var note: some View {
+        Text((try? AttributedString(markdown: card.body.replacing(/(?m)^-\s/, with: "•  "), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(card.body))
+            .textSelection(.enabled).lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
+    }
+    /// 不只写选了哪档，还说清现在实际会怎样。
+    var effect: String {
+        let on = store.agents.filter(\.granted).map(\.name)
+        switch card.权限 {
+        case "自动": return "直接使用，不问你"
+        case "必问": return "每次都问你，免询问的 Agent 也一样"
+        case "禁止": return "AI 不能使用"
+        default: return on.isEmpty ? "使用前先问你" : "\(on.joined(separator: "、")) 直接使用，其他先问你"
+        }
+    }
+    var access: some View {
+        row(effect) {
             Picker("AI 使用", selection: Binding(get: { card.权限 }, set: { v in
                 if v != card.权限 { Task { await store.change("level", ["id": card.id, "level": v]) } }
-            })) { ForEach(levels, id: \.id) { Text($0.name).tag($0.id) } }
+            })) { ForEach(levels, id: \.id) { Text($0.name).tag($0.id) } }.labelsHidden().fixedSize()
         }
-        let info = card.fields.filter { f in !headKeys.contains(f[0]) && !f[1].isEmpty && (card.secrets.isEmpty || !who.contains(f)) }
-        if !info.isEmpty {
-            Section("信息") {
-                ForEach(info, id: \.self) { f in
-                    LabeledContent(label(f[0])) {
-                        if let u = URL(string: f[1]), ["http", "https"].contains(u.scheme) { Link(f[1], destination: u).multilineTextAlignment(.trailing) }
-                        else { Text(f[1]).textSelection(.enabled).multilineTextAlignment(.trailing) }
-                    }
-                    .contextMenu { Button("拷贝") { Store.copyPlain(f[1]); store.toast = "已拷贝" } }
-                }
+    }
+    @ViewBuilder func infoValue(_ v: String) -> some View {
+        if let u = URL(string: v), ["http", "https"].contains(u.scheme) { Link(v, destination: u).multilineTextAlignment(.trailing) }
+        else { Text(v).textSelection(.enabled).multilineTextAlignment(.trailing) }
+    }
+    func copyButton(_ name: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("拷贝").accessibilityLabel(name)
+    }
+    func row<V: View>(_ title: String, _ sub: String? = nil, @ViewBuilder _ v: () -> V) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let sub { Text(sub).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled) }
             }
-        }
-        if !card.body.isEmpty {
-            Section("说明") {
-                Text((try? AttributedString(markdown: card.body.replacing(/(?m)^-\s/, with: "•  "), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(card.body))
-                    .textSelection(.enabled).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            Spacer(minLength: 20)
+            v()
+        }.padding(.vertical, 11)
+    }
+    func block<V: View>(_ title: String, @ViewBuilder _ v: () -> V) -> some View { block(title, trailing: { EmptyView() }, v) }
+    func block<T: View, V: View>(_ title: String, @ViewBuilder trailing: () -> T, @ViewBuilder _ v: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Text(title).font(.title3.bold()); Spacer(); trailing() }.padding(.horizontal, 4)
+            VStack(spacing: 0) { v() }.font(.system(size: 14)).padding(.horizontal, 20).padding(.vertical, 6).frame(maxWidth: .infinity)
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
@@ -606,7 +767,7 @@ struct NewCardView: View {
 struct LogView: View {
     @EnvironmentObject var store: Store
     let only: String?
-    static let words = ["run": "使用", "connect": "连接", "ask": "请求填写", "init": "启用", "restore": "恢复", "本人解锁": "解锁", "本人查看": "查看明文", "本人复制": "拷贝"]
+    static let words = ["run": "使用", "connect": "连接", "ask": "请求填写", "init": "启用", "restore": "恢复", "本人解锁": "解锁", "本人查看": "查看明文", "本人复制": "拷贝", "弹窗显示": "弹窗显示明文", "长期授权": "打开免询问", "取消授权": "关闭免询问"]
     var days: [(String, [LogLine])] {
         let lines = store.log.filter { l in only.map { l.卡片.split(separator: ",").contains(Substring($0)) } ?? true }
         return Dictionary(grouping: lines) { String($0.时间.prefix(10)) }.sorted { $0.key > $1.key }
@@ -619,10 +780,10 @@ struct LogView: View {
         f.dateFormat = "M月d日 EEE"; return f.string(from: d)
     }
     func name(_ ids: String) -> String {
-        ids.isEmpty ? "钥匙管家" : ids.split(separator: ",").map { i in store.cards.first { $0.id == i }?.名称 ?? String(i) }.joined(separator: "、")
+        ids.isEmpty ? "Knokey" : ids.split(separator: ",").map { i in store.cards.first { $0.id == i }?.名称 ?? String(i) }.joined(separator: "、")
     }
     var body: some View {
-        Panel(title: "使用记录", width: 480, height: 460) {
+        Panel(title: "使用记录", width: 640, height: 580) {
             Form {
                 ForEach(days, id: \.0) { d, lines in
                     Section(day(d)) {
@@ -634,7 +795,10 @@ struct LogView: View {
                                     Text(only == nil ? name(l.卡片) : (Self.words[l.动作] ?? l.动作)).lineLimit(1)
                                     Text(only == nil ? "\(l.谁) · \(Self.words[l.动作] ?? l.动作)" : l.谁).font(.callout)
                                         .foregroundStyle(["被拒绝", "没人点", "没有填"].contains(l.动作) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                                }
+                                    if ["run", "connect", "被拒绝", "没人点"].contains(l.动作), !l.详情.isEmpty {
+                                        Text(l.详情.replacingOccurrences(of: "\n", with: " ")).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                                    }
+                                }.padding(.vertical, 2)
                             }.help(l.详情)
                         }
                     }
@@ -660,12 +824,17 @@ final class StayOpen: NSObject, NSApplicationDelegate {
     #endif
     var body: some Scene {
         Window("Knokey", id: "main") {
-            MainView().environmentObject(store).frame(minWidth: 860, minHeight: 500)
+            #if DEBUG
+            Color.clear   // 自检自己开窗口；主窗口若也在读写同一份数据，结果会乱
+            #else
+            RootView().environmentObject(store).onOpenURL { store.handle($0) }.frame(minWidth: 920, minHeight: 580)
+            #endif
         }
-        .defaultSize(width: 1040, height: 680)
+        .defaultSize(width: 1180, height: 780)
         .commands {
             CommandGroup(replacing: .help) {}
-            CommandGroup(after: .appInfo) { Button(store.vault == nil ? "解锁" : "锁定") { if store.vault == nil { Task { await store.unlock() } } else { store.lock() } }.keyboardShortcut("l") }
+            CommandGroup(after: .appInfo) { Button(store.vault == nil ? "解锁" : "锁定") { if store.vault == nil { Task { await store.unlock() } } else { store.lock() } }.keyboardShortcut("l").disabled(store.setup) }
         }
+        Settings { SettingsView().environmentObject(store) }
     }
 }

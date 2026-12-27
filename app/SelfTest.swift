@@ -9,16 +9,75 @@ final class SelfTest: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         setvbuf(stdout, nil, _IONBF, 0)
-        guard let dir = ProcessInfo.processInfo.environment["KNOKEY_SNAP"], ProcessInfo.processInfo.environment["KNOKEY_BOX"] != nil else {
+        guard let dir = ProcessInfo.processInfo.environment["KNOKEY_SNAP"], Local.env["KNOKEY_BOX"] != nil, Local.env["KNOKEY_KEYS"] != nil, Local.env["KNOKEY_FAKE"] != nil else {
             print("自检版只能配假数据运行"); exit(1)
         }
         NSApp.setActivationPolicy(.accessory)
         for w in NSApp.windows { w.setFrameOrigin(NSPoint(x: -20000, y: 0)) }
         Task { @MainActor in
-            await features()
+            await first(); await features()
             await pictures(dir)
             print(bad == 0 ? "全部通过" : "有 \(bad) 项失败"); exit(bad == 0 ? 0 : 1)
         }
+    }
+
+    func allow(_ yes: Bool) { try! (yes ? "yes" : "no").write(toFile: Local.env["KNOKEY_FAKE"]! + "/allow", atomically: true, encoding: .utf8) }
+
+    /// 一台没设置过的 Mac：设置、连接 Agent、恢复，再放进示例卡片。
+    @MainActor func first() async {
+        let s = Store.shared; allow(true)
+        await s.reload()
+        check(s.setup && !s.ready && !s.other, "第一次打开，进入设置")
+        let id = Age.newRecovery()
+        let bad = await s.enable("乱写的")
+        check(!bad && s.message != nil, "恢复钥匙不对就不启用"); s.message = nil
+        let ok = await s.enable(id)
+        await s.reload()
+        check(ok && s.ready && s.setup, "启用后，还停在设置里等用户点完成")
+        let files = FileManager.default.enumerator(atPath: Local.keys)!.allObjects.compactMap { try? String(contentsOfFile: "\(Local.keys)/\($0)", encoding: .utf8) }
+        check(files.count >= 2 && !files.joined().contains(id), "恢复钥匙没有存在这台电脑上")
+        await s.loadAgents()
+        check(s.agents.map(\.id) == ["claude", "codex"] && s.agents.map(\.found) == [true, false], "认出装了哪些 Agent")
+        let md = Local.env["KNOKEY_HOME"]! + "/.claude/CLAUDE.md", read = { (try? String(contentsOfFile: md, encoding: .utf8)) ?? "" }
+        await s.setAgent("claude", true)
+        check(s.agents[0].on && read().hasPrefix("# 原来的规矩\n") && read().contains("key find"), "连接 Claude Code，原来的内容还在")
+        await s.setAgent("claude", false)
+        check(!s.agents[0].on && read() == "# 原来的规矩\n", "断开后一字不差地还原")
+
+        // 真正的「问我」钥匙：没有本人确认就用不了
+        let real = try! Age.newLocal(confirm: true), quiet = LAContext(); quiet.interactionNotAllowed = true
+        let pub = String(real[real.range(of: #"age1se1[a-z0-9]+"#, options: .regularExpression)!])
+        let sealed = try! Age.seal(["A": "b"], to: [pub])
+        var opened = true
+        do { _ = try Age.open(sealed, with: [.enclave(try Age.local(real, quiet))]) } catch { opened = false }
+        check(!opened, "「每次问我」的钥匙，没有本人确认就解不开")
+
+        for (cid, kind, name, own, vals, body) in [
+            ("demo-server", "服务器", "示例生产服务器", "公司", ["host": "192.0.2.10", "user": "root"], "跑示例网站和数据库。\n\n- 改配置前先备份\n- 重启服务会断线约 10 秒"),
+            ("demo-db", "数据库", "示例业务数据库", "公司", ["host": "db-example-very-long-hostname.internal.example.com"], "只读账号，查报表用。"),
+            ("demo-cloud", "云账号", "示例云账号", "个人", [:], "域名解析用。"),
+            ("demo-web", "网页账号", "示例网页账号", "个人", [:], "每月导一次账单。")] as [(String, String, String, String, [String: String], String)] {
+            await s.change("new", ["id": cid, "type": kind, "name": name])
+            guard let c = s.card else { return check(false, "建示例卡片") }
+            let f = c.fields.map { [$0[0], $0[0] == "归属" ? own : $0[0] == "环境" ? "生产" : vals[$0[0]] ?? $0[1]] }
+            _ = try? await Local.api("save", ["id": cid, "rev": c.rev, "body": body, "fields": f])
+        }
+        await s.change("set", ["id": "demo-server", "values": ["SSH_PASSWORD": "dummy-ssh-1"]])
+        await s.change("set", ["id": "demo-db", "values": ["DB_PASSWORD": "dummy-db-2"]])
+        await s.change("set", ["id": "demo-cloud", "values": ["ACCESS_KEY_ID": "dummy-id-3", "ACCESS_KEY_SECRET": "dummy-secret-4"]])
+        await s.change("level", ["id": "demo-cloud", "level": "自动"])
+        let web = Local.box + "/卡片/demo-web.md", t = try! String(contentsOfFile: web, encoding: .utf8)
+        try! t.replacingOccurrences(of: "\n---\n\n", with: "\nWEB_PASSWORD: secret\n---\n\n").write(toFile: web, atomically: true, encoding: .utf8)
+        check(s.message == nil, "建好示例卡片")
+
+        // 换电脑：钥匙没了，只剩数据
+        let away = Local.keys + "-old"
+        try! FileManager.default.moveItem(atPath: Local.keys, toPath: away)
+        await s.reload(); check(s.other && !s.ready && s.setup, "认出从别的 Mac 拷来的数据")
+        let no = await s.restore(Age.newRecovery(), from: nil); check(!no && s.message != nil, "别人的恢复钥匙恢复不了"); s.message = nil
+        let yes = await s.restore(id, from: nil); await s.reload()
+        check(yes && s.ready && !s.other, "用恢复钥匙在新电脑上启用")
+        await s.open("demo-cloud"); s.setup = false; s.toast = nil
     }
 
     @MainActor func features() async {
@@ -76,11 +135,55 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         Store.unlockFor = 3600
         await s.change("level", ["id": "demo-cloud", "level": "问我"])
         check(s.card?.权限 == "问我" && s.card?.secrets.allSatisfy { $0.level == "ask" } == true, "自动改成问我")
-        let deny = URL(fileURLWithPath: Local.box).deletingLastPathComponent().appendingPathComponent("deny")
-        try? Data().write(to: deny)
+        allow(false)
         await s.change("level", ["id": "demo-cloud", "level": "自动"])
         check(s.card?.权限 == "问我" && s.message != nil, "没确认就不放宽成自动"); s.message = nil
-        try? FileManager.default.removeItem(at: deny)
+        allow(true)
+
+        allow(false); await s.grant("claude", true)
+        check(s.message != nil && s.agents[0].granted == false, "没输登录密码，授权不生效"); s.message = nil
+        allow(true); await s.grant("claude", true)
+        check(s.message == nil && s.agents.map(\.granted) == [true, false] && s.cards.first { $0.id == "demo-server" }?.权限 == "问我", "只授权给 Claude，卡片权限不变")
+        await s.grant("claude", false); check(s.agents[0].granted == false && s.message == nil, "随时可以关掉")
+        // 软件更新后，钥匙串里那份读不到了
+        await s.grant("claude", true); allow(false)
+        let root = URL(fileURLWithPath: Local.env["KNOKEY_FAKE"]!).deletingLastPathComponent().path, fm = FileManager.default
+        for f in (try? fm.contentsOfDirectory(atPath: root)) ?? [] where f.hasPrefix("chain-") { try! fm.removeItem(atPath: root + "/" + f) }
+        await s.reload(); check(s.expired && s.before == ["Claude Code"] && !s.agents[0].granted, "授权失效会显示出来，也记得原来给了谁")
+        await s.regrant(); check(s.expired && s.message != nil, "没输登录密码，不会重新打开"); s.message = nil
+        allow(true); await s.regrant(); check(!s.expired && s.agents[0].granted && s.message == nil, "输一次密码就重新打开")
+        await s.grant("claude", false); check(!s.expired, "关掉以后不算失效")
+        let tool = root + "/tool"; try! "1".write(toFile: tool, atomically: true, encoding: .utf8); let was = Local.stamp(tool)
+        try! "1".write(toFile: tool, atomically: true, encoding: .utf8); check(Local.stamp(tool) != was && Local.stamp(Local.program) == Local.started, "软件被换成新版能看出来")
+        Local.authenticate = { throw Oops(text: "已取消") }
+
+        await s.open("demo-server"); let srv = s.card!
+        check(srv.canConnect && srv.line == "root@192.0.2.10" && s.command(srv) == "~/.local/bin/key connect demo-server", "服务器给连接命令")
+        await s.copyCommand(srv); check(Store.board.string(forType: .string) == "~/.local/bin/key connect demo-server" && fm.fileExists(atPath: Local.env["KNOKEY_HOME"]! + "/.local/bin/key"), "拷贝的命令能直接用")
+        let sh = try! Store.script("a'b", folder: root), text0 = try! String(contentsOf: sh, encoding: .utf8)
+        check(text0.contains(#"connect 'a'\''b'"#) && fm.isExecutableFile(atPath: sh.path), "打开终端的脚本不会被特殊字符带偏"); try? fm.removeItem(at: sh)
+        await s.open("demo-cloud"); check(!s.card!.canConnect && s.command(s.card!) == "~/.local/bin/key run demo-cloud -- ", "云账号给执行命令")
+
+        // 备份：拷贝一份，和推送到 Git
+        let copyTo = try? Backup.copy(Local.box, to: URL(fileURLWithPath: root))
+        check(copyTo.map { fm.fileExists(atPath: $0.path + "/密文/providers.toml") && !fm.fileExists(atPath: $0.path + "/使用记录.log") } == true, "拷贝一份备份，不带使用记录")
+        let none = await Backup.state(Local.box); check(none == nil, "不是 Git 仓库就不提 Git")
+        do {
+            let far = root + "/far.git"; try fm.createDirectory(atPath: far, withIntermediateDirectories: true); _ = try await Backup.git(far, ["init", "-q", "--bare", "-b", "main"])
+            for a in [["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@example.com"], ["config", "commit.gpgsign", "false"], ["remote", "add", "origin", far], ["config", "push.autoSetupRemote", "true"]] { _ = try await Backup.git(Local.box, a) }
+            try "x".write(toFile: Local.box + "/别的文件", atomically: true, encoding: .utf8)
+            let a = await Backup.state(Local.box); try await Backup.push(Local.box); let b = await Backup.state(Local.box)
+            let files = try await Backup.git(far, ["ls-tree", "-r", "--name-only", "main"])
+            check((a?.pending ?? 0) > 5 && b?.pending == 0 && b?.last != nil && files.contains("密文/providers.toml") && !files.contains("别的文件") && !files.contains("使用记录"), "推送备份，只带卡片和密文")
+            try fm.moveItem(atPath: far, toPath: far + "-x"); try "\n".write(toFile: Local.box + "/卡片/.t", atomically: true, encoding: .utf8)
+            var failed = false; do { try await Backup.push(Local.box) } catch { failed = true }
+            let c = await Backup.state(Local.box); check(failed && (c?.pending ?? 0) > 0, "推送失败会报错，仍算没备份")
+            try fm.removeItem(atPath: Local.box + "/卡片/.t"); try fm.removeItem(atPath: Local.box + "/别的文件"); try fm.removeItem(atPath: Local.box + "/.git")
+        } catch { check(false, "备份测试出错：\(error)") }
+
+        s.handle(URL(string: "knokey://card/没有这张")!); let none1 = s.goTo; s.handle(URL(string: "knokey://card/demo-db")!)
+        check(none1 == nil && s.goTo == "demo-db", "从外面打开指定卡片"); s.goTo = nil
+        s.setUnlockFor(900); check(Store.unlockFor == 900, "可以改明文显示时长"); s.setUnlockFor(3600)
 
         await s.open("demo-server")
         s.drafts["demo-server"]?.body += "\n没保存的修改"; s.drafts["demo-server"]?.dirty = true
@@ -118,6 +221,15 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         w.displayIfNeeded()
         let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
         v.cacheDisplay(in: v.bounds, to: r)
+        // 侧栏在毛玻璃层里，窗口自绘画不出来，单独画好再贴上去
+        for list in lists(v) where list.bounds.width < 240 && list.visibleRect.height > 200 {
+            var area = list.visibleRect; area.origin.y += 100; area.size.height -= 160   // 上面是搜索，下面是状态栏
+            let x = list.bitmapImageRepForCachingDisplay(in: area)!
+            list.cacheDisplay(in: area, to: x)
+            var to = list.convert(area, to: v); if v.isFlipped { to.origin.y = v.bounds.height - to.maxY }
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+            x.draw(in: to); NSGraphicsContext.restoreGraphicsState()
+        }
         try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
     }
 
@@ -138,20 +250,16 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             w.setFrameOrigin(NSPoint(x: -20000, y: 0)); w.orderBack(nil)
             try? await Task.sleep(for: .seconds(1.2))
             snap(w, "\(dir)/\(name).png")
-            if name == "主界面" {   // 侧栏在毛玻璃层里，窗口自绘画不出来，要单独画
-                for (i, list) in lists(w.contentView!).enumerated() {
-                    print("列表 \(i)：\(list.numberOfRows) 行，宽 \(Int(list.bounds.width))")
-                    let r = list.bitmapImageRepForCachingDisplay(in: list.bounds)!
-                    list.cacheDisplay(in: list.bounds, to: r)
-                    try? r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/列表\(i).png"))
-                }
-            }
             w.orderOut(nil)
         }
         Local.authenticate = { LAContext() }; await s.unlock()
-        await shot("主界面", NSSize(width: 1040, height: 720), MainView(selected: "demo-server"))
-        await s.open("demo-cloud"); s.lock(); Local.authenticate = { throw Oops(text: "已取消") }
-        await shot("主界面-深色-最小", NSSize(width: 860, height: 500), dark: true, MainView(selected: "demo-cloud"))
+        _ = try? await Local.run(["run", "demo-cloud", "--", "/bin/echo", "同步域名解析"], input: Data()); await s.reload()
+        check(s.recent == ["demo-cloud"], "用过的卡片进「最近使用」")
+        await shot("状态-没授权", NSSize(width: 220, height: 80), StatusBar())
+        allow(true); await s.grant("claude", true); s.toast = nil; await s.open("demo-server"); await shot("状态-已授权", NSSize(width: 220, height: 80), StatusBar())
+        await shot("主界面", NSSize(width: 1180, height: 780), MainView(filter: nil, selected: "demo-server"))
+        await s.open("demo-cloud"); await shot("云账号", NSSize(width: 1180, height: 780), MainView(filter: nil, selected: "demo-cloud")); s.lock(); Local.authenticate = { throw Oops(text: "已取消") }
+        await shot("主界面-深色-最小", NSSize(width: 920, height: 580), dark: true, MainView(filter: nil, selected: "demo-cloud"))
         await s.open("demo-server"); s.editing = ["demo-server"]
         await shot("编辑", NSSize(width: 1040, height: 820), MainView(selected: "demo-server"))
         await shot("编辑-深色", NSSize(width: 1040, height: 820), dark: true, MainView(selected: "demo-server"))
@@ -160,6 +268,19 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         await shot("更换密钥-深色", nil, dark: true, FillView(card: s.card!, fixedName: "SSH_PASSWORD", value: "l1\nl2"))
         await shot("新建卡片", nil, NewCardView(done: { _ in }, name: "测试服务器 2", id: NewCardView.slug("测试服务器 2")))
         await shot("使用记录", nil, LogView(only: nil))
+        await s.loadAgents(); let win = NSSize(width: 860, height: 600)
+        await shot("设置1-欢迎", win, SetupView())
+        await shot("设置2-恢复钥匙", win, SetupView(step: .key, identity: "AGE-SECRET-KEY-1" + String(repeating: "EXAMPLE", count: 8) + "XY"))
+        await shot("设置3-连接", win, SetupView(step: .agents))
+        await shot("设置4-恢复", win, dark: true, SetupView(step: .restore))
+        allow(true); await s.grant("claude", true); s.toast = nil
+        for p in Page.allCases { s.page = p; await shot("设置页-" + p.rawValue, nil, SettingsView()) }
+        let root = URL(fileURLWithPath: Local.env["KNOKEY_FAKE"]!).deletingLastPathComponent().path
+        for f in (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? [] where f.hasPrefix("chain-") { try? FileManager.default.removeItem(atPath: root + "/" + f) }
+        s.page = .agent; await s.loadAgents(); await shot("设置页-失效", nil, SettingsView()); await shot("设置页-失效-深色", nil, dark: true, SettingsView()); await shot("状态-失效", NSSize(width: 220, height: 80), StatusBar())
+        s.updated = true; await shot("状态-有新版", NSSize(width: 220, height: 80), StatusBar()); s.updated = false
+        await s.grant("claude", false); await s.loadAgents(); s.toast = nil
+        s.goTo = "demo-db"; let jumper = MainView(); await shot("跳转", NSSize(width: 1180, height: 780), jumper); check(s.goTo == nil && s.card?.id == "demo-db", "界面翻到指定卡片")
         await shot("使用记录-深色", nil, dark: true, LogView(only: "demo-web"))
     }
 }

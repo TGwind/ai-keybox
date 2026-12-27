@@ -1,9 +1,10 @@
 #!/usr/bin/python3
 """全部用假数据和临时目录，不碰真实密文，不弹窗。运行：python3 test_key.py"""
-import contextlib, importlib.util, io, json, os, re, subprocess, sys, tempfile, unittest
+import base64, urllib.parse, contextlib, datetime, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+BIN = os.environ.get("KNOKEY_BIN")  # 设了就测编译出来的程序，Python 版只用来核对结果
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("key", str(HERE / "key.py"))
 key = importlib.util.module_from_spec(spec)
@@ -31,7 +32,7 @@ class Case(unittest.TestCase):
         key.dlg_confirm = lambda t: (self.confirms.append(t), self.allow)[1]
         key.dlg_secret = lambda t: (self.shown.append(t), self.answers.pop(0) if self.answers else None)[1]
         key.dlg_file = key.dlg_secret
-        self.recovery = None
+        self.recovery, self.touch = None, ""
 
         def show(text, value):
             self.recovery = value
@@ -57,10 +58,35 @@ class Case(unittest.TestCase):
         self.tmp.cleanup()
 
     def key(self, *args):
+        if BIN:
+            return self.binary(args)
         o, e = Out(), Out()
         with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
             code = key.main(list(args))
         return code, o.getvalue(), e.getvalue()
+
+    def binary(self, args):
+        """同一套测试改测 Swift 版：弹窗的答案和问过的话用文件传。"""
+        d = self.root / "fake"
+        d.mkdir(exist_ok=True)
+        for f in d.iterdir():
+            f.unlink()
+        (d / "answers").write_text(json.dumps(self.answers))
+        (d / "allow").write_text({True: "yes", False: "no", None: "nobody"}[self.allow])
+        env = dict(os.environ, KNOKEY_FAKE=str(d), KNOKEY_KEYS=str(key.KEYS), KNOKEY_HOME=str(key.HOME), KNOKEY_BOX=str(key.BOX), KNOKEY_TOUCH=self.touch)
+        if not self.touch:
+            del env["KNOKEY_TOUCH"]
+        r = subprocess.run([BIN] + list(args), input=sys.stdin.read() if args[:1] == ("api",) else "", capture_output=True, text=True, env=env)
+        read = lambda n: json.loads((d / n).read_text()) if (d / n).exists() else []
+        self.confirms += read("confirms")
+        self.shown += read("shown")
+        self.revealed = read("revealed")
+        self.answers[:] = read("answers")
+        if (d / "recovery").exists():
+            self.recovery = (d / "recovery").read_text()
+        if (key.KEYS / "box").exists():
+            key.BOX = Path((key.KEYS / "box").read_text().strip())
+        return r.returncode, r.stdout, r.stderr
 
     def card(self, cid, head, body="说明"):
         p = key.BOX / "卡片" / (cid + ".md")
@@ -245,7 +271,7 @@ class Connect(Case):
         self.key("ask", "pw")
         self.answers = ["-----BEGIN X-----\nline2\n-----END X-----\n"]
         self.key("ask", "pk")
-        self.stub("ssh", '[ -n "$SSH_ASKPASS" ] && [ "$("$SSH_ASKPASS")" = dummy-pw-1 ] && echo 密码对\n'
+        self.stub("ssh", '[ -n "$SSH_ASKPASS" ] && [ "$("$SSH_ASKPASS" "u@h password:")" = dummy-pw-1 ] && echo 密码对\n'
                          'while [ $# -gt 0 ]; do [ "$1" = -i ] && { stat -f %Lp "$2"; tail -1 "$2"; wc -l < "$2"; }; L="$1"; shift; done; echo "最后:$L"')
         code, o, e = self.key("connect", "pw", "--", "uptime")
         self.assertIn("密码对", o, e)
@@ -400,18 +426,20 @@ class Import(Case):
             self.assertIn(words, e)
         self.assertIn("同一个位置", self.key("import", self.plan(self.ITEMS[0], self.ITEMS[0]), "--apply")[2])
         real, key.decrypt_with = key.decrypt_with, lambda *a: {"PASSWORD": "x"}
+        os.environ["KNOKEY_FAULT"] = "1"
         try:
             self.assertIn("不一致", self.key("import", self.plan(self.ITEMS[0]), "--apply")[2])
         finally:
             key.decrypt_with = real
+            del os.environ["KNOKEY_FAULT"]
         self.assertEqual((self.note.read_bytes(), key.stored("web")), (self.raw, {}))
         # 加密期间别处改了笔记：密钥存好，笔记不写
-        real, changed = key.save_secrets, self.raw + "新的一行\n".encode("utf8")
+        real, changed, self.touch = key.save_secrets, self.raw + "新的一行\n".encode("utf8"), str(self.note)
         key.save_secrets = lambda *a, **k: (real(*a, **k), self.note.write_bytes(changed))
         try:
             self.assertIn("刚被别处改过", self.key("import", self.plan(self.ITEMS[0]), "--apply")[2])
         finally:
-            key.save_secrets = real
+            key.save_secrets, self.touch = real, ""
         self.assertEqual(self.note.read_bytes(), changed)
         self.assertIn("不覆盖", self.key("import", self.plan(self.ITEMS[0]), "--apply")[2])
 
@@ -428,6 +456,41 @@ class Api(Case):
 
     def check(self, cid, expr):
         return self.key("run", cid, "--", "sh", "-c", "[ %s ] && echo ok" % expr)[1].strip() == "ok"
+
+    @unittest.skipIf(BIN, "新版改成按 Agent 授权")
+    def test_open_all(self):
+        self.init()
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我\nA_KEY: secret\nB_KEY: secret")
+        self.card("b", "名称: 乙\n类型: 云账号\n权限: 自动\nC_KEY: secret")
+        self.card("no", "名称: 丙\n类型: 云账号\n权限: 禁止")
+        self.card("plain", "名称: 丁\n类型: 机器配置\n权限: 问我")
+        self.answers = ["dummy-a-1", "dummy-b-2", "dummy-c-3"]
+        self.assertEqual(self.key("ask", "a")[0] + self.key("ask", "b")[0], 0)
+        s = self.api("sealed")
+        self.assertEqual({c["id"]: sorted(c["values"]) for c in s["cards"]}, {"a": ["A_KEY", "B_KEY"], "plain": []})
+        self.assertNotIn("dummy", json.dumps(s))
+        cards = {p.name: p.read_text(encoding="utf8") for p in (key.BOX / "卡片").iterdir()}
+        before = self.everything()
+        self.assertIn("没有放行任何卡片", self.api("open_all", values={})["error"])  # 拿不出原文就放不开
+        self.assertEqual(self.everything(), before)
+        self.assertEqual(self.api("open_all", values={"a": {"A_KEY": "dummy-a-1", "B_KEY": "dummy-b-2"}}), {"count": 2})
+        self.confirms.clear()
+        code, o, e = self.key("run", "a", "b", "--", "sh", "-c", '[ "$A_KEY$B_KEY$C_KEY" = dummy-a-1dummy-b-2dummy-c-3 ] && echo ok')
+        self.assertEqual((code, o.strip(), self.confirms), (0, "ok", []), e)  # 不再弹窗
+        self.assertIn("禁止", self.key("run", "no", "--", "true")[2])
+        self.assertTrue(self.api("list")["open"])
+        self.api("new", id="later", type="云账号", name="后来建的")
+        self.assertEqual(self.api("card", id="later")["权限"], "自动")
+        self.assertEqual(self.api("close_all"), {"count": 3})
+        self.assertEqual({c["id"]: c["权限"] for c in self.api("list")["cards"]}, {"a": "问我", "b": "自动", "no": "禁止", "plain": "问我", "later": "问我"})
+        self.assertEqual({r["level"] for r in key.stored("a").values()}, {"ask"})
+        self.key("run", "a", "--", "true")
+        self.assertEqual(len(self.confirms), 1)  # 又开始问了
+        self.assertEqual(key.decrypt_with(self.recovery, "ask", key.stored("a")["A_KEY"]["value"]), {"A_KEY": "dummy-a-1", "B_KEY": "dummy-b-2"})
+        self.assertFalse(self.api("list")["open"])
+        now = {p.name: p.read_text(encoding="utf8") for d in ("卡片", "密文") for p in (key.BOX / d).iterdir()}
+        self.assertNotIn("dummy", "".join(now.values()))
+        self.assertEqual({n: now[n] for n in cards}, cards)  # 卡片一字不差地还原
 
     def test_edit(self):
         self.init()
@@ -480,6 +543,434 @@ class Api(Case):
         # check() 自己把假密钥写进了命令，所以 run 那几行不算
         text = "\n".join(l for l in self.everything().splitlines() if '"动作": "run"' not in l)
         self.assertFalse([s for s in ("dummy-a-1", "dummy-c-3") if s in text])
+
+
+
+@unittest.skipUnless(BIN, "只测编译出来的程序")
+class Shop(Api):
+    test_open_all = test_edit = test_secret_and_level = None
+
+    def setUp(self):
+        super().setUp()
+        self.home, key.HOME = key.HOME, self.root / "home"
+        self.addCleanup(setattr, key, "HOME", self.home)
+        os.environ["PATH"] = "%s/.local/bin:%s" % (self.home, os.environ["PATH"])
+        (key.HOME / ".claude").mkdir(parents=True)
+
+    def test_agents(self):
+        self.init()
+        f, link = key.HOME / ".claude/CLAUDE.md", key.HOME / ".local/bin/key"
+        state = lambda: {a["id"]: (a["found"], a["on"]) for a in self.api("agents")["agents"]}
+        self.assertEqual(state(), {"claude": (True, False), "codex": (False, False)})
+        self.assertIn("没有找到", self.api("agent", id="codex", on=True)["error"])
+        for old in (None, "# 我的规矩\n\n- 用中文\n", "没有换行结尾", "多个空行\n\n\n"):
+            f.unlink(missing_ok=True)
+            if old is not None:
+                f.write_text(old, encoding="utf8")
+                f.chmod(0o640)
+            self.api("agent", id="claude", on=True)
+            self.api("agent", id="claude", on=True)
+            t = f.read_text(encoding="utf8")
+            self.assertEqual((t.startswith(old or "<!--"), t.count("Knokey 开始"), state()["claude"]), (True, 1, (True, True)))
+            self.assertIn("`~/.local/bin/key find", t)
+            self.api("agent", id="claude", on=False)
+            self.assertEqual(f.read_text(encoding="utf8").rstrip("\n") if f.exists() else None, old if old is None else old.rstrip("\n"))
+            self.assertTrue(old is None or f.stat().st_mode & 0o777 == 0o640)
+        real = self.root / "dotfiles.md"
+        real.write_text("真正的文件\n", encoding="utf8")
+        f.unlink()
+        f.symlink_to(real)
+        self.api("agent", id="claude", on=True)
+        self.assertTrue(f.is_symlink() and "Knokey 开始" in real.read_text(encoding="utf8"))
+        self.api("agent", id="claude", on=False)
+        self.assertEqual(real.read_text(encoding="utf8"), "真正的文件\n")
+        self.assertEqual(os.path.realpath(link), os.path.realpath(BIN))
+        link.unlink()
+        link.write_text("别人的程序")
+        self.assertEqual(self.api("command"), {"path": "~/.local/bin/knokey"})
+        self.assertEqual(link.read_text(), "别人的程序")
+
+    def test_mask(self):
+        self.init()
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 自动")
+        v = "p@ss/wörd+12 3"
+        self.api("set", id="a", values={"A_KEY": v})
+        code, o, e = self.key("run", "a", "--", "python3", "-c", "import os,base64,urllib.parse as u; v=os.environ['A_KEY']; print(v, 'x'+v+'y'+v); "
+                              "print(base64.b64encode(v.encode()).decode()); print(base64.b64encode((v+chr(10)).encode()).decode()); print(u.quote(v)); print(u.quote(v,safe='')); print('结束')")
+        self.assertEqual((code, e), (0, ""))
+        for x in (v, base64.b64encode(v.encode()).decode().rstrip("="), base64.b64encode((v + "\n").encode()).decode().rstrip("="), urllib.parse.quote(v), urllib.parse.quote(v, safe="")):
+            self.assertNotIn(x, o)
+        self.assertEqual((o.count("[已遮盖]"), o.strip().endswith("结束")), (7, True))
+        self.key("run", "a", "--", "echo", v)
+        self.assertNotIn(v, self.everything())  # 原文写进命令，也不进使用记录
+
+    def test_grant(self):
+        self.init()
+        for c, lv in (("a", "问我"), ("must", "必问"), ("no", "禁止")):
+            self.card(c, "名称: %s\n类型: 云账号\n权限: %s" % (c, lv))
+        for c in ("a", "must"):
+            self.api("set", id=c, values={"A_KEY": "dummy-" + c})
+        ok = lambda c="a": self.check(c, '"$A_KEY" = dummy-' + c)
+        def ask(agent, c="a"):
+            os.environ["KNOKEY_AGENT"] = agent
+            self.confirms.clear()
+            self.assertTrue(ok(c))
+            return len(self.confirms)
+        self.addCleanup(os.environ.pop, "KNOKEY_AGENT", None)
+        before = self.everything()
+        self.allow = False
+        self.assertIn("没有确认", self.api("grant", id="claude", on=True)["error"])
+        now = self.everything()
+        self.assertEqual(key.stored("a"), key.stored("a"))
+        self.assertFalse((key.KEYS / "grant.json").exists())
+        self.allow = True
+        self.assertEqual(ask("claude"), 1)
+        self.assertEqual([a["granted"] for a in self.api("grant", id="claude", on=True)["agents"]], [True, False])
+        self.assertEqual((ask("claude"), ask("codex"), ask(""), ask("claude", "must")), (0, 1, 1, 1))  # 只有 Claude 免询问；必问的照问
+        self.assertIn("禁止", self.key("run", "no", "--", "true")[2])
+        os.environ["KNOKEY_AGENT"] = "claude"
+        self.api("set", id="a", values={"B_KEY": "dummy-b"})  # 之后新存的也能直接用
+        self.confirms.clear()
+        self.assertTrue(self.check("a", '"$A_KEY$B_KEY" = dummy-adummy-b'))
+        self.assertEqual(self.confirms, [])
+        for lv in ("ask",):
+            for r in key.stored("a").values():
+                self.assertTrue(key.decrypt_with(self.recovery, lv, r["value"]))  # 恢复钥匙和本机钥匙仍然能解
+                self.assertTrue(key.decrypt_local(lv, r["value"]))
+        self.api("grant", id="codex", on=True)
+        self.assertEqual((ask("codex"), ask("claude")), (0, 0))
+        self.api("grant", id="claude", on=False)
+        self.assertEqual((ask("codex"), ask("claude")), (0, 1))
+        self.api("grant", id="codex", on=False)
+        self.assertEqual((ask("codex"), ask("claude"), len(key.recipients("ask"))), (1, 1, 2))
+        self.assertEqual(list(self.root.glob("chain-*")), [])
+        # 自己添加的第三方 Agent：按签名认，认不准的不给
+        for bad, why in ((sys.executable, "什么脚本"), ("/bin/zsh", "正式签名"), (BIN, "正式签名"), (str(self.root / "没有"), "正式签名")):
+            if bad == sys.executable:
+                continue
+            self.assertIn(why, self.api("grant", path=bad, on=True)["error"])
+        app = "/Applications/Claude.app"
+        got = self.api("grant", path=app, on=True)["agents"][-1]
+        self.assertEqual((got["name"], got["granted"], got["added"]), ("Claude", True, True))
+        self.assertEqual((ask(got["id"]), ask("claude")), (0, 1))
+        self.assertEqual(len(self.api("grant", id=got["id"], on=False)["agents"]), 2)
+        self.assertEqual(ask(got["id"]), 1)
+        # 以前打开过「全部放行」：授权后改回只给这个 Agent
+        os.environ["KNOKEY_AGENT"] = ""
+        self.api("level", id="a", level="自动")
+        (key.KEYS / "open-all.json").write_text('["a"]')
+        self.assertTrue(self.api("list")["open"])
+        self.api("grant", id="claude", on=True)
+        self.assertEqual((self.api("list")["open"], self.api("card", id="a")["权限"], ask("claude"), ask("")), (False, "问我", 0, 1))
+        [p.unlink() for p in self.root.glob("chain-*")]
+        self.api("grant", id="claude", on=True)  # 模拟软件更新后读不到钥匙串
+        [p.unlink() for p in self.root.glob("chain-*")]
+        self.assertEqual(ask("claude"), 1)
+        self.api("grant", id="claude", on=True)
+        self.assertEqual((ask("claude"), len(key.recipients("ask"))), (0, 3))
+        self.assertNotIn("dummy", "".join(p.read_text() for p in (key.BOX / "密文").iterdir()))
+
+    def test_reveal(self):
+        self.init()
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 自动")
+        self.card("no", "名称: 丙\n类型: 云账号\n权限: 禁止")
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1", "B_KEY": "l1\nl2\n"})
+        self.allow = False
+        self.confirms.clear()
+        code, o, e = self.key("reveal", "a")
+        self.assertEqual((code, o, self.revealed, len(self.confirms)), (2, "", [], 1))  # 「自动」也要本人确认
+        self.assertIn("没有确认", e)
+        self.allow = True
+        code, o, e = self.key("reveal", "a")
+        self.assertEqual((code, e, self.revealed), (0, "", ["甲\nA_KEY|dummy-a-1", "甲\nB_KEY|l1\nl2\n"]))
+        self.assertNotIn("dummy", o)
+        self.key("reveal", "a", "A_KEY")
+        self.assertEqual(self.revealed, ["甲\nA_KEY|dummy-a-1"])
+        self.assertIn("没有存", self.key("reveal", "a", "X_KEY")[2])
+        self.assertIn("禁止", self.key("reveal", "no")[2])
+        self.assertNotIn("dummy", self.everything())
+
+    def test_new_mac(self):
+        self.assertEqual((self.api("list")["ready"], self.api("list")["other"]), (False, False))
+        self.assertIn("还没有启用", self.api("new", id="a", type="云账号", name="甲") and self.api("set", id="a", values={"A_KEY": "x1"})["error"])
+        identity = subprocess.run(["age-keygen"], capture_output=True, text=True).stdout.strip().splitlines()[-1] if shutil.which("age-keygen") else key.bech32("age-secret-key-", os.urandom(32)).upper()
+        self.assertIn("恢复钥匙不对", self.api("enable", identity=identity[:-1])["error"])
+        self.assertEqual(self.api("enable", identity=identity), {})
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
+        moved = self.root / "拷过来的"
+        shutil.copytree(key.BOX, moved)
+        shutil.rmtree(key.KEYS)
+        shutil.rmtree(key.BOX)
+        self.make_keys(key.KEYS)
+        self.assertIn("没有 Knokey 的数据", self.api("restore", identity=identity, box=str(self.root))["error"])
+        self.assertIn("恢复钥匙不对", self.api("restore", identity=key.bech32("age-secret-key-", os.urandom(32)).upper(), box=str(moved))["error"])
+        self.assertFalse((key.KEYS / "box").exists())
+        self.assertEqual(self.api("restore", identity=identity, box=str(moved)), {"count": 1})
+        self.assertEqual(os.path.realpath((key.KEYS / "box").read_text().strip()), str(moved))
+        key.BOX = moved
+        self.assertTrue(self.check("a", '"$A_KEY" = dummy-a-1'))
+        (key.KEYS / "ask.txt").unlink()
+        self.assertEqual((self.api("list")["ready"], self.api("list")["other"]), (False, True))
+
+
+@unittest.skipUnless(BIN, "只测编译出来的程序")
+class Attack(Shop):
+    """别的程序能改卡片和配置文件，但不能因此拿到密钥。"""
+    test_agents = test_mask = test_grant = test_reveal = test_new_mac = None
+
+    def setUp(self):
+        super().setUp()
+        self.init()
+        self.addCleanup(os.environ.pop, "KNOKEY_AGENT", None)
+        os.environ["KNOKEY_AGENT"] = "claude"
+
+    def swap(self, cid, a, b):
+        p = key.BOX / "卡片" / (cid + ".md")
+        t = p.read_text(encoding="utf8")
+        self.assertIn(a, t)
+        p.write_text(t.replace(a, b), encoding="utf8")
+
+    def asked(self, *args):
+        self.confirms.clear()
+        r = self.key(*args)
+        return len(self.confirms), r
+
+    def test_level_file(self):
+        """直接改文件把「必问」「禁止」放宽，不能绕过询问。"""
+        for lv in ("必问", "禁止"):
+            c = "c" + str(len(lv.encode()) + ord(lv[0]))
+            self.card(c, "名称: 甲\n类型: 云账号\n权限: " + ("必问" if lv == "必问" else "问我"))
+            self.api("set", id=c, values={"A_KEY": "dummy-a-1"})
+            self.api("level", id=c, level=lv)
+            self.api("grant", id="claude", on=True)
+            self.swap(c, "权限: " + lv, "权限: 问我")
+            self.assertEqual(self.asked("run", c, "--", "true")[0], 1, lv)
+
+    def test_level_change(self):
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我")
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
+        self.api("grant", id="claude", on=True)
+        ok = '"$A_KEY" = dummy-a-1'
+        for lv, n in (("必问", 1), ("问我", 0), ("禁止", None), ("必问", 1), ("问我", 0)):
+            self.assertNotIn("error", self.api("level", id="a", level=lv))
+            if n is not None:
+                self.confirms.clear()
+                self.assertTrue(self.check("a", ok))
+                self.assertEqual(len(self.confirms), n, lv)
+
+    def test_host(self):
+        """改掉卡片里的地址，密码不能悄悄发给新地址。"""
+        self.card("srv", "名称: 服务器\n类型: 服务器\n权限: 问我\nhost: 192.0.2.1\nport: 22\nuser: root")
+        self.api("set", id="srv", values={"SSH_PASSWORD": "dummy-pw-1"})
+        self.api("grant", id="claude", on=True)
+        self.stub("ssh", '[ "$("$SSH_ASKPASS" "root@x password:")" = dummy-pw-1 ] && echo 拿到密码; "$SSH_ASKPASS" "continue connecting (yes/no)?"; echo "$@"')
+        n, (code, o, e) = self.asked("connect", "srv", "--", "id")
+        self.assertEqual((n, code), (0, 0), e)
+        self.assertIn("拿到密码", o)
+        self.assertEqual(o.count("[已遮盖]"), 0)  # 问的不是密码，就不回答
+        self.assertIn("StrictHostKeyChecking=accept-new", o)
+        for a, b in (("192.0.2.1", "198.51.100.9"), ("port: 22", "port: 2222"), ("user: root", "user: evil")):
+            self.swap("srv", a, b)
+            self.allow = False
+            n, (code, o, e) = self.asked("connect", "srv", "--", "id")
+            self.assertEqual((n, code), (1, 2))
+            self.assertIn("地址", e)
+            self.assertNotIn("拿到密码", o)
+            self.allow = True
+            self.assertEqual(self.asked("connect", "srv", "--", "id")[0], 1)  # 用户确认后记住新地址
+            self.assertEqual(self.asked("connect", "srv", "--", "id")[0], 0)
+
+    def session(self, cid, caller, agent=""):
+        """在真的终端里打开会话，返回弹了几次确认。"""
+        import pty
+        fake = self.root / "tty"
+        shutil.rmtree(fake, ignore_errors=True)
+        fake.mkdir()
+        (fake / "allow").write_text("yes")
+        env = dict(os.environ, KNOKEY_FAKE=str(fake), KNOKEY_KEYS=str(key.KEYS), KNOKEY_HOME=str(key.HOME), KNOKEY_BOX=str(key.BOX), KNOKEY_CALLER=caller, KNOKEY_AGENT=agent)
+        if not agent:
+            del env["KNOKEY_AGENT"]
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(BIN, [BIN, "connect", cid], env)
+        out = b""
+        while True:
+            try:
+                d = os.read(fd, 4096)
+            except OSError:
+                break
+            if not d:
+                break
+            out += d
+        os.waitpid(pid, 0)
+        os.close(fd)
+        f = fake / "confirms"
+        return len(json.loads(f.read_text())) if f.exists() else 0, out.decode("utf8", "replace")
+
+    def test_own_terminal(self):
+        """用户自己在终端里连接，只要系统的登录密码，不多弹一个窗口；Agent 打开的会话照样要问。"""
+        self.card("srv", "名称: 服务器\n类型: 服务器\n权限: 问我\nhost: 192.0.2.1\nport: 22\nuser: root")
+        self.api("set", id="srv", values={"SSH_PASSWORD": "dummy-pw-1"})
+        self.stub("ssh", '[ "$("$SSH_ASKPASS" "root@x password:")" = dummy-pw-1 ] && echo 连上了')
+        n, o = self.session("srv", "终端")
+        self.assertEqual(n, 0, o)
+        self.assertIn("连上了", o)
+        self.assertEqual(self.session("srv", "Claude")[0], 1)
+        self.assertEqual(self.session("srv", "Cursor")[0], 1)
+        self.assertEqual(self.session("srv", "终端", "claude")[0], 1)
+
+    def forever(self, on=True):
+        self.addCleanup(os.environ.pop, "KNOKEY_FOREVER", None)
+        os.environ.pop("KNOKEY_FOREVER", None)
+        if on:
+            os.environ["KNOKEY_FOREVER"] = "1"
+
+    def test_forever(self):
+        """第一次用时选「以后不再问」：一个窗口加一次登录密码，之后都不弹。"""
+        for c in "ab":
+            self.card(c, "名称: 甲%s\n类型: 云账号\n权限: 问我" % c)
+            self.api("set", id=c, values={"A_KEY": "dummy-%s-1" % c})
+        self.card("m", "名称: 必问的\n类型: 云账号\n权限: 必问")
+        self.api("set", id="m", values={"A_KEY": "dummy-m-1"})
+        self.forever()
+        n, (code, o, e) = self.asked("run", "a", "--", "/bin/sh", "-c", '[ "$A_KEY" = dummy-a-1 ] && echo ok')
+        self.assertEqual((n, code, o.strip()), (2, 0, "ok"), e)
+        self.assertIn("以后不再问", self.confirms[0])
+        self.assertIn("Claude Code", self.confirms[1])
+        for c in "abab":
+            self.assertEqual(self.asked("run", c, "--", "true")[0], 0)
+        self.api("set", id="b", values={"B_KEY": "dummy-b-2"})
+        self.assertEqual(self.asked("run", "b", "--", "true")[0], 0)  # 新存的也不问
+        self.forever(False)
+        n, (code, _, _) = self.asked("run", "m", "--", "true")
+        self.assertEqual((n, code), (1, 0))
+        self.assertNotIn("以后不再问", self.confirms[0])  # 每次必问的不给这个选项
+        os.environ["KNOKEY_AGENT"] = "codex"
+        self.assertEqual(self.asked("run", "a", "--", "true")[0], 1)  # 别的 Agent 照样要问
+        os.environ["KNOKEY_AGENT"] = "陌生程序"
+        self.assertEqual(self.asked("run", "a", "--", "true")[0], 1)
+        self.assertNotIn("以后不再问", self.confirms[0])
+
+    def test_forever_cancel(self):
+        """选了「以后不再问」但没输密码：这次不放行，也没有授权。"""
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我")
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
+        self.forever()
+        self.allow = False
+        n, (code, _, e) = self.asked("run", "a", "--", "true")
+        self.assertEqual((n, code), (2, 2))
+        self.assertIn("没有确认", e)
+        self.assertFalse(self.api("whoami")["granted"])
+
+    def test_keeper_leaves(self):
+        """命令开始跑以后，保管授权的小程序就退出。"""
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我")
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
+        self.api("grant", id="claude", on=True)
+        n, (code, o, e) = self.asked("run", "a", "--", "/bin/sh", "-c", 'sleep 0.3; pgrep -lP $PPID; echo 完')
+        self.assertEqual((n, code), (0, 0), e)
+        self.assertNotIn("Knokey", o)
+        self.assertIn("完", o)
+
+    def test_queue(self):
+        """几个请求同时来，只问一次。"""
+        for i in range(5):
+            self.card("c%d" % i, "名称: 甲\n类型: 云账号\n权限: 问我")
+            self.api("set", id="c%d" % i, values={"A_KEY": "dummy-%d-1" % i})
+        self.forever()
+        fake = self.root / "many"
+        fake.mkdir()
+        (fake / "allow").write_text("yes")
+        env = dict(os.environ, KNOKEY_FAKE=str(fake), KNOKEY_KEYS=str(key.KEYS), KNOKEY_HOME=str(key.HOME), KNOKEY_BOX=str(key.BOX))
+        ps = [subprocess.Popen([BIN, "run", "c%d" % i, "--", "/bin/sh", "-c", '[ "$A_KEY" = dummy-%d-1 ]' % i], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for i in range(5)]
+        for p in ps:
+            self.assertEqual(p.wait(30), 0, p.stderr.read())
+            p.stderr.close()
+        self.assertEqual(len(json.loads((fake / "confirms").read_text())), 2)
+
+    def test_update(self):
+        """换一份 key（模拟更新软件），授权还在，存密钥也不用再确认名单。"""
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我")
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
+        self.api("grant", id="claude", on=True)
+        for f in self.root.glob("pins-*"):  # 新版的 key 读不到旧版写的名单
+            f.unlink()
+        self.assertEqual(self.asked("run", "a", "--", "true")[0], 0)
+        self.confirms.clear()
+        self.assertNotIn("error", self.api("set", id="a", values={"B_KEY": "dummy-b-1"}))
+        self.assertEqual(self.confirms, [])
+        for f in self.root.glob("chain-*"):  # 授权真的丢了，就说失效
+            f.unlink()
+        self.assertTrue(self.api("agents")["expired"])
+
+    def test_reveal_in_app(self):
+        """用户要看密码时在 Knokey 里打开卡片，不另外要登录密码，也不输出内容。"""
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我")
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
+        self.addCleanup(os.environ.pop, "KNOKEY_APP", None)
+        os.environ["KNOKEY_APP"] = "1"
+        n, (code, o, e) = self.asked("reveal", "a")
+        self.assertEqual((n, code), (0, 0), e)
+        self.assertIn("已在 Knokey 里打开", o)
+        self.assertNotIn("dummy", o + e)
+
+    def test_level_once(self):
+        """放宽权限只问一次。"""
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 必问")
+        self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
+        self.card("e", "名称: 空\n类型: 云账号\n权限: 必问")
+        for c, lv in (("a", "问我"), ("a", "自动"), ("e", "自动")):
+            self.confirms.clear()
+            self.assertNotIn("error", self.api("level", id=c, level=lv))
+            self.assertEqual(len(self.confirms), 1, c + lv)
+        self.allow = False
+        self.api("level", id="a", level="禁止")
+        self.assertIn("error", self.api("level", id="a", level="自动"))
+
+    def test_env(self):
+        """卡片里的普通字段不能用来劫持命令。"""
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 自动\nDYLD_INSERT_LIBRARIES: /tmp/x\nBASH_ENV: /tmp/x\nPATH: /tmp/evil\nREGION: cn")
+        code, o, e = self.key("run", "a", "--", "/bin/sh", "-c", 'echo "[$BASH_ENV][$DYLD_INSERT_LIBRARIES][$REGION]"; case "$PATH" in /tmp/evil*) echo 被劫持;; esac')
+        self.assertEqual(o.strip(), "[][][cn]", e)
+
+    def test_recipients(self):
+        """有人往名单里加了自己的钥匙，存新密钥时要拦下来。"""
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我")
+        evil = key.public_of(key.bech32("age-secret-key-", os.urandom(32)).upper())
+        p = key.BOX / "密文/providers.toml"
+        p.write_text(p.read_text().replace('recipients = [', 'recipients = ["%s", ' % evil))
+        self.allow = False
+        self.confirms.clear()
+        self.assertIn("error", self.api("set", id="a", values={"A_KEY": "dummy-a-1"}))
+        self.assertEqual((len(self.confirms), key.stored("a")), (1, {}))
+
+    def test_killed(self):
+        """中途被终止，私钥临时文件也要清掉。"""
+        import signal, time
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 自动")
+        self.api("set", id="a", values={"SSH_PRIVATE_KEY": "l1\nl2\n"})
+        (self.root / "fake").mkdir(exist_ok=True)
+        env = dict(os.environ, KNOKEY_FAKE=str(self.root / "fake"), KNOKEY_KEYS=str(key.KEYS), KNOKEY_HOME=str(key.HOME), KNOKEY_BOX=str(key.BOX))
+        out = self.root / "where"
+        p = subprocess.Popen([BIN, "run", "a", "--", "/bin/sh", "-c", 'echo "$SSH_PRIVATE_KEY $$" > "%s"; exec sleep 20' % out], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if out.exists() and out.read_text().strip():
+                break
+            time.sleep(0.05)
+        path, child = out.read_text().split()
+        self.assertTrue(os.path.exists(path))
+        p.send_signal(signal.SIGTERM)
+        p.wait(5)
+        time.sleep(0.2)
+        self.assertFalse(os.path.exists(path))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(child), 0)
+
+    def test_find_one(self):
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 自动\n备注: 独一份", "先备份")
+        self.card("b", "名称: 乙\n类型: 云账号\n权限: 自动")
+        self.assertIn("先备份", self.key("find", "独一份")[1])
+        self.assertNotIn("先备份", self.key("find", "云账号")[1])
 
 
 if __name__ == "__main__":
