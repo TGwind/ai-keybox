@@ -11,7 +11,7 @@ cat > "$T/i.plist" <<P
 <plist version="1.0"><dict><key>CFBundleName</key><string>AI KeyBox</string><key>CFBundleIdentifier</key><string>io.github.tgwind.knokey.grant</string></dict></plist>
 P
 F="-O"; [ "$2" = debug ] && F="-Onone -D DEBUG"
-swiftc $F -swift-version 5 -parse-as-library -target arm64-apple-macos15.0 ../Age.swift Keeper.swift -o "$T/k" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$T/i.plist" 2>&1 | grep 'error:' || true
+swiftc $F -swift-version 5 -parse-as-library -target arm64-apple-macos15.0 ../Age.swift ../Lang.swift ../English.swift Keeper.swift -o "$T/k" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$T/i.plist" 2>&1 | grep 'error:' || true
 [ "$2" = debug ] || strip -x "$T/k"
 codesign --force --options runtime --timestamp=none --identifier io.github.tgwind.knokey.grant --sign - "$T/k" 2>/dev/null
 mv "$T/k" "$OUT"

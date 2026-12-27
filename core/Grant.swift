@@ -31,7 +31,7 @@ enum Grant {
     // MARK: 和保管员说话。一次命令只启动它一次
     private static var pipes: (to: FileHandle, from: UnsafeMutablePointer<FILE>)?
     static func call(_ q: GrantAsk) throws -> GrantReply {
-        let broken = fail("软件不完整，请重新安装 AI KeyBox。")
+        let broken = fail(L("软件不完整，请重新安装 AI KeyBox。"))
         if pipes == nil {
             let p = Process(), i = Pipe(), o = Pipe()
             p.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("Knokey")
@@ -64,7 +64,7 @@ enum Grant {
         let tag: String
         func covers(_ r: Row) -> Bool { Age.unb64(r.value).flatMap { try? Age.stanzas($0) }?.list.contains { $0.args.count == 3 && $0.args[0] == "piv-p256" && $0.args[1] == tag } ?? false }
         func open(_ r: Row) throws -> [String: String] {
-            guard let v = try Grant.call(GrantAsk(op: "open", values: [r.value])).plain?.first else { throw fail("没有解开。") }
+            guard let v = try Grant.call(GrantAsk(op: "open", values: [r.value])).plain?.first else { throw fail(L("没有解开。")) }
             return v
         }
     }
@@ -72,7 +72,7 @@ enum Grant {
     // MARK: 开和关
     /// 本人输一次登录密码就全部办完。「每次必问」和「禁止」的不给。
     static func on(ids: [String] = [], path: String? = nil) throws {
-        if recipients("ask").isEmpty || fromOther() { throw fail("还没有启用。请先完成首次设置。") }
+        if recipients("ask").isEmpty || fromOther() { throw fail(L("还没有启用。请先完成首次设置。")) }
         let turn = Turn(); defer { turn.done() }
         refresh()
         if path == nil, !ids.isEmpty, state.lost != true, Set(ids).isSubset(of: state.agents ?? []) { return }   // 排队时别的请求已经办好了
@@ -87,7 +87,7 @@ enum Grant {
             if touched { todo.append((c.id, rows)) }
         }
         let r = try call(GrantAsk(op: "on", ids: ids, path: path, items: items, auto: recipients("auto"), ask: recipients("ask")))
-        guard let new = r.values, new.count == items.count, let all = r.recipients else { throw fail("授权没有办完，请再试一次。") }
+        guard let new = r.values, new.count == items.count, let all = r.recipients else { throw fail(L("授权没有办完，请再试一次。")) }
         cached = nil
         try writeProviders(["auto": recipients("auto"), "ask": all]); try? Pins.save()
         for (id, old) in todo {
@@ -95,7 +95,7 @@ enum Grant {
             for (n, x) in rows { if old[n]?.value == x.value, let i = places[x.value] { rows[n]!.value = new[i] } }
             try writeStore(id, rows)
         }
-        log("长期授权", "", (r.names ?? []).joined(separator: "、"))
+        log("长期授权", "", (r.names ?? []).joined(separator: comma))
         _ = try closeAll()   // 以前打开过「全部放行」的，改回只给授权的 Agent
     }
     /// 关掉不用确认，马上生效。
@@ -130,7 +130,7 @@ enum Pins {
     }
     /// 换名单：钥匙串没记上，就把名单文件放回原样。
     static func change(_ rec: [String: [String]]) throws {
-        let p = Place.box + "/密文/providers.toml", old = fm.contents(atPath: p)
+        let p = part(Place.box, "密文") + "/providers.toml", old = fm.contents(atPath: p)
         try writeProviders(rec)
         do { try save() } catch { if let old { try writePrivate(p, old) } else { try fm.removeItem(atPath: p) }; throw error }
     }
@@ -139,9 +139,9 @@ enum Pins {
         #if DEBUG
         if Fake.dir != nil { try writePrivate(Fake.dir! + "/../pins-" + a, d); return try writePrivate(file, a) }
         #endif
-        var q = query(a); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = "AI KeyBox 加密名单"
+        var q = query(a); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = L("AI KeyBox 加密名单")
         let st = Pins.add(q)
-        guard st == errSecSuccess else { throw fail("登录钥匙串用不了（\(st)），没有生效。请打开「钥匙串访问」，确认「登录」钥匙串在并且已解锁，再试一次。") }
+        guard st == errSecSuccess else { throw fail(L("登录钥匙串用不了（\(st)），没有生效。请打开「钥匙串访问」，确认「登录」钥匙串在并且已解锁，再试一次。")) }
         try writePrivate(file, a)
         if let old { SecKeychainSetUserInteractionAllowed(false); SecItemDelete(query(old) as CFDictionary); SecKeychainSetUserInteractionAllowed(true) }
     }
@@ -155,7 +155,7 @@ enum Pins {
         if Grant.state.pins == now { try? save(); return }   // 软件更新后这里读不到，但授权时本人确认过同一份名单
         let n = strangers
         if confirmed && n == 0 { return try save() }
-        _ = try askOwner(n == 0 ? "确认 AI KeyBox 的加密名单（软件更新后要确认一次）" : "加密名单里有 \(n) 把别处的钥匙，它们能解开新存的密钥。只有你在别的 Mac 上也用 AI KeyBox 才正常。仍要继续")
+        _ = try askOwner(n == 0 ? L("确认 AI KeyBox 的加密名单（软件更新后要确认一次）") : L("加密名单里有 \(n) 把别处的钥匙，它们能解开新存的密钥。只有你在别的 Mac 上也用 AI KeyBox 才正常。仍要继续"))
         try save()
     }
 }

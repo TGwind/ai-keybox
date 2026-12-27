@@ -37,7 +37,7 @@ $ key run aliyun -- python3 check_cost.py  # the secret goes to this one command
 
 - **Local only.** No account, no cloud, no telemetry. The only network use is Git, if you choose to back up to your own repository.
 - **Secure Enclave.** The private keys never leave your Mac's security chip, so copied files cannot be decrypted elsewhere.
-- **You set the rules for each card:** automatic, ask me, always ask, or forbidden.
+- **You set the rules for each card:** automatic, ask, always ask, or never.
 - **Trust one agent, not all of them.** Allow Claude Code to stop asking, identified by its code signature, while everything else still has to ask.
 - **Works with your agent's own rules file.** One switch adds instructions to `CLAUDE.md` or `AGENTS.md`; switching it off removes only those lines.
 - **Cleans up old notes.** `key scan` finds plaintext secrets, and `key import` encrypts them and leaves a reference behind.
@@ -64,23 +64,41 @@ To use `key` in your own terminal:
 mkdir -p ~/.local/bin && ln -s /Applications/AI-KeyBox.app/Contents/Helpers/key ~/.local/bin/key
 ```
 
-> The interface, command output and card field names are in Chinese for now. Help with an English version is very welcome.
+The app, the `key` command and its dialogs are in English and Chinese. They follow your system language; change it in **Settings → General**.
 
 ## Quick start
 
-Create a card (`服务器` means server), then fill in `host` and `user` in the app:
+Create a card, then fill in the host and user in the app:
 
 ```bash
-key new prod-server 服务器 "Production server"
+key new prod-server server "Production server"
 ```
 
-Store the password through a dialog, never through the terminal or the chat:
+A card is a plain Markdown file, so you can also edit it by hand:
+
+```markdown
+---
+name: Production server
+type: server
+env: production
+owner: company
+permission: ask
+host: 192.0.2.10
+port: 22
+user: root
+SSH_PASSWORD: secret
+---
+
+Back up before changing config.
+```
+
+`secret` only marks that a secret belongs here; the real value is encrypted elsewhere. Store the password through a dialog, never through the terminal or the chat:
 
 ```bash
 key ask prod-server SSH_PASSWORD
 ```
 
-Then open **Settings → Agent**, turn on the first switch for your agent, and ask it: *“How much disk space is left on the production server?”*
+Then open **Settings → Agents**, turn on the first switch for your agent, and ask it: *“How much disk space is left on the production server?”*
 
 ## Commands
 
@@ -92,7 +110,7 @@ Then open **Settings → Agent**, turn on the first switch for your agent, and a
 | `key run <cards…> -- <command>` | pass secrets to one command and mask its output |
 | `key ask <card> [fields…]` | ask you for a secret in a dialog |
 | `key reveal <card> [fields…]` | show a secret to you in a window, never to the agent |
-| `key new <id> <type> <name>` | create a card |
+| `key new <id> <type> <name>` | create a card: `server` `machine` `environment` `database` `cloud` `webhook` `login` |
 | `key scan <paths…>` | find plaintext secrets, reporting only location and kind |
 | `key import <plan.json> [--apply]` | move secrets out of old notes; a dry run without `--apply` |
 | `key init`, `key restore` | first-time setup, or move to a new Mac |
@@ -101,7 +119,7 @@ Then open **Settings → Agent**, turn on the first switch for your agent, and a
 
 ## Security limits
 
-AI KeyBox protects against secrets landing in chats, notes and Git, against someone copying your files, and against an agent using an “ask me” secret without your approval.
+AI KeyBox protects against secrets landing in chats, notes and Git, against someone copying your files, and against an agent using an “ask” secret without your approval.
 
 It does **not** protect against:
 
@@ -128,8 +146,14 @@ sh app/selftest.sh
 ```
 
 ```bash
+KNOKEY_LANG=en sh app/selftest.sh
+```
+
+```bash
 python3 cli/test_key.py
 ```
+
+Interface text is written in Chinese in the source and translated in [core/English.swift](core/English.swift). `python3 cli/test_words.py` checks that nothing is missing.
 
 Issues and pull requests are welcome. **Never include real secrets, cards or usage logs.**
 

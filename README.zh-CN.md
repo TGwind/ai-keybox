@@ -8,7 +8,7 @@
 
 [安装](#安装) · [怎么做到的](#怎么做到的) · [不能防什么](#能防什么不能防什么) · [English](README.md)
 
-![AI KeyBox 桌面软件，图中是示例数据](docs/screenshot.png)
+![AI KeyBox 桌面软件，图中是示例数据](docs/screenshot.zh-CN.png)
 
 </div>
 
@@ -61,6 +61,8 @@ sh ~/ai-keybox/app/build.sh /Applications && open /Applications/AI-KeyBox.app
 ```bash
 mkdir -p ~/.local/bin && ln -s /Applications/AI-KeyBox.app/Contents/Helpers/key ~/.local/bin/key
 ```
+
+软件、命令和弹窗都有中文和英文，跟随系统语言，也可以在「设置 → 通用」里换。卡片的字段名中英文都认，原来的中文卡片不用改。
 
 ## 开始用
 
@@ -128,6 +130,8 @@ sh app/selftest.sh
 ```bash
 python3 cli/test_key.py
 ```
+
+改了界面文字，要在 [core/English.swift](core/English.swift) 补上英文，再运行 `python3 cli/test_words.py` 检查。
 
 欢迎提 Issue 和 PR。**请不要贴真实的密钥、卡片或使用记录。**
 

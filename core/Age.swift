@@ -14,7 +14,7 @@ enum Age {
         case enclave(SecureEnclave.P256.KeyAgreement.PrivateKey)
         case recovery(Curve25519.KeyAgreement.PrivateKey)
     }
-    static let bad = Oops(text: "密文损坏，或者不是给这把钥匙的")
+    static let bad = Oops(text: L("密文损坏，或者不是给这把钥匙的"))
 
     // MARK: 编码
     static func b64(_ d: Data) -> String { d.base64EncodedString().replacingOccurrences(of: "=", with: "") }
@@ -72,14 +72,14 @@ enum Age {
     static func newLocal(confirm: Bool) throws -> String {
         let flags: SecAccessControlCreateFlags = confirm ? [.privateKeyUsage, .userPresence] : [.privateKeyUsage]   // 有指纹用指纹，没有就用登录密码
         guard SecureEnclave.isAvailable, let ac = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, nil) else {
-            throw Oops(text: "这台 Mac 没有可用的安全芯片")
+            throw Oops(text: L("这台 Mac 没有可用的安全芯片"))
         }
         let k = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: ac)
         return "# created: \(ISO8601DateFormatter().string(from: Date()))\n# access control: \(confirm ? "any biometry or passcode" : "none")\n"
             + "# public key: \(bech32("age1se", k.publicKey.compressedRepresentation))\n\(bech32("age-plugin-se-", k.dataRepresentation).uppercased())\n"
     }
     static func local(_ file: String, _ context: LAContext) throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
-        guard let line = file.components(separatedBy: "\n").first(where: { $0.hasPrefix("AGE-PLUGIN-SE-1") }), let (_, raw) = unbech32(line) else { throw Oops(text: "本机钥匙文件不对") }
+        guard let line = file.components(separatedBy: "\n").first(where: { $0.hasPrefix("AGE-PLUGIN-SE-1") }), let (_, raw) = unbech32(line) else { throw Oops(text: L("本机钥匙文件不对")) }
         return try .init(dataRepresentation: raw, authenticationContext: context)
     }
 
@@ -100,11 +100,11 @@ enum Age {
     private static let xInfo = Data("age-encryption.org/v1/X25519".utf8), pInfo = Data("piv-p256".utf8)
 
     static func encrypt(_ plain: Data, to recipients: [String]) throws -> Data {
-        guard !recipients.isEmpty else { throw Oops(text: "还没有初始化") }
+        guard !recipients.isEmpty else { throw Oops(text: L("还没有初始化")) }
         let fileKey = SymmetricKey(size: .bits128), raw = fileKey.withUnsafeBytes { Data($0) }
         var head = "age-encryption.org/v1\n"
         for r in recipients {
-            guard let (hrp, pub) = unbech32(r) else { throw Oops(text: "加密用的公钥不对") }
+            guard let (hrp, pub) = unbech32(r) else { throw Oops(text: L("加密用的公钥不对")) }
             let share: Data, wrap: SymmetricKey, name: String
             if hrp == "age" {
                 let e = Curve25519.KeyAgreement.PrivateKey(); share = e.publicKey.rawRepresentation
@@ -114,7 +114,7 @@ enum Age {
                 let e = P256.KeyAgreement.PrivateKey(); share = e.publicKey.compressedRepresentation
                 wrap = try e.sharedSecretFromKeyAgreement(with: .init(compressedRepresentation: pub)).hkdfDerivedSymmetricKey(using: SHA256.self, salt: share + pub, sharedInfo: pInfo, outputByteCount: 32)
                 name = "piv-p256 \(tag(pub))"
-            } else { throw Oops(text: "加密用的公钥不对") }
+            } else { throw Oops(text: L("加密用的公钥不对")) }
             head += "-> \(name) \(b64(share))\n\(b64(try seal(raw, wrap, zero)))\n"
         }
         head += "---"

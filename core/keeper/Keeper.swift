@@ -46,7 +46,7 @@ struct Reply: Codable {
         signal(SIGPIPE, SIG_IGN)
         while let l = readLine() {
             var r = Reply()
-            do { r = try answer(JSONDecoder().decode(Ask.self, from: Data(l.utf8))) } catch { r.error = (error as? Oops)?.text ?? "授权程序出错。" }
+            do { r = try answer(JSONDecoder().decode(Ask.self, from: Data(l.utf8))) } catch { r.error = (error as? Oops)?.text ?? L("授权程序出错。") }
             FileHandle.standardOutput.write(try! JSONEncoder().encode(r) + Data("\n".utf8))
         }
     }
@@ -61,12 +61,12 @@ struct Reply: Codable {
         switch q.op {
         case "state": return state()
         case "open":
-            guard let s = secret, let who = caller, s.agents.contains(who.id) else { throw Oops(text: "没有授权。") }
+            guard let s = secret, let who = caller, s.agents.contains(who.id) else { throw Oops(text: L("没有授权。")) }
             let id = Age.Identity.enclave(try Age.local(s.key, LAContext()))
             return Reply(plain: try (q.values ?? []).map { try Age.open($0, with: [id]) })
         case "on": return try on(q)
         case "off": return try off(q.ids ?? [])
-        default: throw Oops(text: "没有这个操作。")
+        default: throw Oops(text: L("没有这个操作。"))
         }
     }
     static func state() -> Reply {
@@ -80,22 +80,22 @@ struct Reply: Codable {
     static func on(_ q: Ask) throws -> Reply {
         var list = (known + extra).filter { q.ids?.contains($0.id) == true }
         if let p = q.path { list.append(try inspect(p)) }
-        guard !list.isEmpty, let auto = q.auto, let ask = q.ask, !ask.isEmpty else { throw Oops(text: "没有这个 Agent。") }
+        guard !list.isEmpty, let auto = q.auto, let ask = q.ask, !ask.isEmpty else { throw Oops(text: L("没有这个 Agent。")) }
         let had = secret, old = note?.pub, local = ["auto", "ask"].compactMap { l in (try? String(contentsOfFile: "\(keys)/\(l).txt", encoding: .utf8)).flatMap(pubIn) }
         // 名单里不属于这台 Mac、也不是唯一那把恢复钥匙的，要说出来
         let odd = Set([auto, ask].flatMap { l -> [String] in
             let r = l.filter { !local.contains($0) && $0 != old }
             return r.filter { $0.hasPrefix("age1se") } + r.filter { !$0.hasPrefix("age1se") }.sorted().dropFirst()
         }).count
-        let names = list.map { known.contains($0) ? $0.name : "\($0.name)（\($0.identifier)，开发者 \($0.team)）" }.joined(separator: "、")
-        let context = try owner("让 \(names) 以后直接使用你的密钥，不再询问" + (odd > 0 ? "。注意：加密名单里有 \(odd) 把别处的钥匙，只有你在别的 Mac 上也用 AI KeyBox 才正常" : ""))
+        let names = list.map { known.contains($0) ? $0.name : L("\($0.name)（\($0.identifier)，开发者 \($0.team)）") }.joined(separator: comma)
+        let context = try owner(L("让 \(names) 以后直接使用你的密钥，不再询问") + (odd > 0 ? L("。注意：加密名单里有 \(odd) 把别处的钥匙，只有你在别的 Mac 上也用 AI KeyBox 才正常") : ""))
         let me = Age.Identity.enclave(try Age.local(try String(contentsOfFile: keys + "/ask.txt", encoding: .utf8), context))
         let key = try had?.key ?? Age.newLocal(confirm: false)
-        guard let pub = pubIn(key) else { throw Oops(text: "授权钥匙没有建好，没有生效。") }
+        guard let pub = pubIn(key) else { throw Oops(text: L("授权钥匙没有建好，没有生效。")) }
         let mine = Age.Identity.enclave(try Age.local(key, LAContext())), all = ask.filter { $0 != old && $0 != pub } + [pub]
         let out = try (q.items ?? []).map { i -> String in
             let v = i.extra.merging(try Age.open(i.value, with: [me])) { $1 }, s = try Age.seal(v, to: all)
-            guard try Age.open(s, with: [mine]) == v else { throw Oops(text: "加密后核对没有通过，没有生效。") }
+            guard try Age.open(s, with: [mine]) == v else { throw Oops(text: L("加密后核对没有通过，没有生效。")) }
             return s
         }
         let ids = Set((had?.agents ?? []) + list.map(\.id)).sorted()
@@ -113,7 +113,7 @@ struct Reply: Codable {
     }
     static func pubIn(_ t: String) -> String? { t.range(of: "age1se1[a-z0-9]+", options: .regularExpression).map { String(t[$0]) } }
     static func owner(_ why: String) throws -> LAContext {
-        let c = LAContext(), no = Oops(text: "用户没有确认，没有生效。不要重复请求。")
+        let c = LAContext(), no = Oops(text: L("用户没有确认，没有生效。不要重复请求。"))
         #if DEBUG
         if let d = fake {
             let u = URL(fileURLWithPath: d + "/confirms"), old = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: u))) ?? []
@@ -171,11 +171,11 @@ struct Reply: Codable {
               SecStaticCodeCheckValidity(code, [], req) == errSecSuccess,
               SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess, let d = info as? [String: Any],
               let id = d[kSecCodeInfoIdentifier as String] as? String, let team = d[kSecCodeInfoTeamIdentifier as String] as? String,
-              full(id, "[A-Za-z0-9._-]{1,150}"), full(team, "[A-Z0-9]{10}") else { throw Oops(text: "这个程序没有开发者的正式签名，认不准，容易被冒充，不能长期授权。它仍然可以逐次请求使用。") }
+              full(id, "[A-Za-z0-9._-]{1,150}"), full(team, "[A-Z0-9]{10}") else { throw Oops(text: L("这个程序没有开发者的正式签名，认不准，容易被冒充，不能长期授权。它仍然可以逐次请求使用。")) }
         if let k = known.first(where: { $0.identifier == id && $0.team == team }) { return k }
         let title = url.deletingPathExtension().lastPathComponent
-        if wide(id) { throw Oops(text: "\(title) 什么脚本都能运行，授权给它等于授权给所有程序，不能长期授权。") }
-        guard (d[kSecCodeInfoFlags as String] as? UInt32 ?? 0) & 0x10000 != 0 else { throw Oops(text: "这个程序没有开启系统的防篡改保护，别的程序能混进去，不能长期授权。") }
+        if wide(id) { throw Oops(text: L("\(title) 什么脚本都能运行，授权给它等于授权给所有程序，不能长期授权。")) }
+        guard (d[kSecCodeInfoFlags as String] as? UInt32 ?? 0) & 0x10000 != 0 else { throw Oops(text: L("这个程序没有开启系统的防篡改保护，别的程序能混进去，不能长期授权。")) }
         return Who(id: id + "." + team, name: String(title.filter { !$0.isNewline }.prefix(40)), identifier: id, team: team)
     }
 
@@ -202,7 +202,7 @@ struct Reply: Codable {
         #else
         st = add(n, d)
         #endif
-        guard st == errSecSuccess else { throw Oops(text: "登录钥匙串用不了（\(st)），没有生效。请打开「钥匙串访问」，确认「登录」钥匙串在并且已解锁，再试一次。") }
+        guard st == errSecSuccess else { throw Oops(text: L("登录钥匙串用不了（\(st)），没有生效。请打开「钥匙串访问」，确认「登录」钥匙串在并且已解锁，再试一次。")) }
         do {
             let u = URL(fileURLWithPath: file); try JSONEncoder().encode(n).write(to: u, options: .atomic)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
@@ -212,7 +212,7 @@ struct Reply: Codable {
     }
     static func add(_ n: Note, _ d: Data) -> OSStatus {
         SecKeychainSetUserInteractionAllowed(false)
-        var q = query(n.account); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = "AI KeyBox 授权"
+        var q = query(n.account); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = L("AI KeyBox 授权")
         return SecItemAdd(q as CFDictionary, nil)
     }
     static func forget(_ n: Note) {

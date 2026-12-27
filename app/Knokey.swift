@@ -71,7 +71,7 @@ enum Local {
             let p = Process(), i = Pipe(), o = Pipe()
             p.executableURL = URL(fileURLWithPath: key); p.arguments = args
             p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
-            do { try p.run() } catch { throw Oops(text: "软件不完整，请重新安装 AI KeyBox。") }
+            do { try p.run() } catch { throw Oops(text: L("软件不完整，请重新安装 AI KeyBox。")) }
             try? i.fileHandleForWriting.write(contentsOf: input)
             try? i.fileHandleForWriting.close()
             let d = o.fileHandleForReading.readDataToEndOfFile()
@@ -82,7 +82,7 @@ enum Local {
 
     static func api(_ op: String, _ body: [String: Any] = [:]) async throws -> Data {
         let d = try await run(["api", op], input: JSONSerialization.data(withJSONObject: body))
-        guard let f = try? JSONDecoder().decode(Flag.self, from: d) else { throw Oops(text: "没有正常返回，请退出 AI KeyBox 再打开。") }
+        guard let f = try? JSONDecoder().decode(Flag.self, from: d) else { throw Oops(text: L("没有正常返回，请退出 AI KeyBox 再打开。")) }
         if let e = f.error { throw Oops(text: e) }
         return d
     }
@@ -160,8 +160,8 @@ enum Local {
     private func currentStamp() -> String {
         let fm = FileManager.default
         return Local.stamp(Local.keys + "/grant.json") + ["卡片", "密文"].flatMap { d in
-            ((try? fm.contentsOfDirectory(atPath: "\(Local.box)/\(d)")) ?? []).filter { !$0.hasPrefix("tmp") && !$0.hasPrefix(".") }.sorted().map { f in
-                let a = try? fm.attributesOfItem(atPath: "\(Local.box)/\(d)/\(f)")
+            ((try? fm.contentsOfDirectory(atPath: part(Local.box, d))) ?? []).filter { !$0.hasPrefix("tmp") && !$0.hasPrefix(".") }.sorted().map { f in
+                let a = try? fm.attributesOfItem(atPath: part(Local.box, d) + "/" + f)
                 return "\(f)\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
             }
         }.joined()
@@ -220,7 +220,7 @@ enum Local {
             do {
                 if opened[s.cipher] == nil { opened[s.cipher] = try vault.open(s.cipher) }
                 out[s.name] = opened[s.cipher]?[s.name]
-            } catch { lock(); message = "没有解开，请重新解锁。"; return }
+            } catch { lock(); message = L("没有解开，请重新解锁。"); return }
         }
         plain = out
     }
@@ -234,17 +234,17 @@ enum Local {
             countdown()
             decrypt()
             c.interactionNotAllowed = true   // 之后凭据失效就报错，不连环弹窗
-        } catch { if error.localizedDescription != "已取消" { message = error.localizedDescription }; return }
+        } catch { if error.localizedDescription != L("已取消") { message = error.localizedDescription }; return }
         guard vault != nil else { return }
-        _ = try? await Local.api("note", ["action": "本人解锁", "detail": "\(Int(Store.unlockFor / 60)) 分钟内显示明文"])
+        _ = try? await Local.api("note", ["action": "本人解锁", "detail": L("\(Int(Store.unlockFor / 60)) 分钟内显示明文")])
         if let l: LogReply = try? await Local.get("log") { log = l.log }
     }
     func lock() { expiry?.cancel(); expiry = nil; vault = nil; plain = [:] }
-    func closeAll() async { await attempt { let n: Count = try await Local.get("close_all"); toast = "已恢复询问 \(n.count) 张" }; await reload(); if let id = card?.id { await open(id) } }
+    func closeAll() async { await attempt { let n: Count = try await Local.get("close_all"); toast = L("已恢复询问 \(n.count) 张") }; await reload(); if let id = card?.id { await open(id) } }
     func copySecret(_ name: String) async {
         await unlock()
         guard let v = plain[name] else { return }
-        Store.copy(v); toast = "已拷贝"
+        Store.copy(v); toast = L("已拷贝")
     }
 
     /// 最近真正用过的，新的在前。
@@ -257,24 +257,24 @@ enum Local {
     nonisolated static let cmd = "~/.local/bin/key"
     func command(_ c: Card, _ path: String = Store.cmd) -> String { c.canConnect ? "\(path) connect \(c.id)" : "\(path) run \(c.id) -- " }
     func copyCommand(_ c: Card) async {
-        await attempt { let p: CommandPath = try await Local.get("command"); Store.copyPlain(command(c, p.path)); toast = "已拷贝" }
+        await attempt { let p: CommandPath = try await Local.get("command"); Store.copyPlain(command(c, p.path)); toast = L("已拷贝") }
     }
     /// 写一个用完即删的脚本，交给用户默认的终端打开。
     static func script(_ id: String, folder: String = NSTemporaryDirectory()) throws -> URL {
         let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let u = URL(fileURLWithPath: folder).appendingPathComponent("AI-KeyBox-\(UUID().uuidString.prefix(8)).command")
         let ok = FileManager.default.createFile(atPath: u.path, contents: Data("#!/bin/zsh\nrm -f -- \"$0\"\nclear\nexec \(q(Local.key)) connect \(q(id))\n".utf8), attributes: [.posixPermissions: 0o700])
-        guard ok else { throw Oops(text: "打不开终端。") }
+        guard ok else { throw Oops(text: L("打不开终端。")) }
         return u
     }
-    func openTerminal(_ c: Card) async { await attempt { guard NSWorkspace.shared.open(try Store.script(c.id)) else { throw Oops(text: "打不开终端。") } } }
+    func openTerminal(_ c: Card) async { await attempt { guard NSWorkspace.shared.open(try Store.script(c.id)) else { throw Oops(text: L("打不开终端。")) } } }
 
     /// 更新后重新打开自己。
     func relaunch() {
-        guard !drafts.values.contains(where: \.dirty) else { message = "有没保存的修改，请先保存。"; return }
+        guard !drafts.values.contains(where: \.dirty) else { message = L("有没保存的修改，请先保存。"); return }
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
-        do { try p.run(); NSApp.terminate(nil) } catch { message = "请按 ⌘Q 退出，再打开 AI KeyBox。" }
+        do { try p.run(); NSApp.terminate(nil) } catch { message = L("请按 ⌘Q 退出，再打开 AI KeyBox。") }
     }
 
     static func copyPlain(_ v: String) { board.clearContents(); board.setString(v, forType: .string) }
@@ -296,17 +296,17 @@ let kinds: [String: Kind] = [
     "环境配置": Kind(icon: "slider.horizontal.3", color: .orange), "数据库": Kind(icon: "cylinder.split.1x2.fill", color: .purple),
     "云账号": Kind(icon: "cloud.fill", color: .cyan), "Webhook": Kind(icon: "bell.fill", color: .pink), "网页账号": Kind(icon: "globe", color: .green)]
 let levels: [(id: String, name: String, icon: String, color: Color)] = [
-    ("自动", "自动", "bolt.fill", .green), ("问我", "询问", "hand.raised.fill", .secondary), ("必问", "每次必问", "hand.raised.fill", .orange), ("禁止", "禁止", "nosign", .red)]
+    ("自动", D("自动"), "bolt.fill", .green), ("问我", L("询问"), "hand.raised.fill", .secondary), ("必问", L("每次必问"), "hand.raised.fill", .orange), ("禁止", D("禁止"), "nosign", .red)]
 let headKeys = ["名称", "类型", "环境", "归属"]
 
 /// 常见字段给人看的名字；AI 和命令行仍用原名。
 func label(_ k: String) -> String {
-    let known = ["host": "地址", "port": "端口", "user": "用户名", "PASSWORD": "密码", "SSH_PASSWORD": "登录密码", "DB_PASSWORD": "数据库密码",
-                 "SSH_PRIVATE_KEY": "私钥", "WEBHOOK_URL": "Webhook 地址"]
-    if let v = known[k] { return v }
+    let known = ["host": "地址", "port": L("端口"), "user": L("用户名"), "PASSWORD": "密码", "SSH_PASSWORD": L("登录密码"), "DB_PASSWORD": L("数据库密码"),
+                 "SSH_PRIVATE_KEY": L("私钥"), "WEBHOOK_URL": L("Webhook 地址")]
+    if let v = known[k] { return D(v) }
     if k.hasSuffix("ACCESS_KEY_ID") { return "AccessKey ID" }
     if k.hasSuffix("ACCESS_KEY_SECRET") { return "AccessKey Secret" }
-    return k
+    return D(k)
 }
 
 struct Tile: View {
@@ -323,7 +323,7 @@ struct Tile: View {
 enum Filter: Hashable {
     case all, recent, missing, type(String), owner(String)
     var title: String {
-        switch self { case .all: "全部"; case .recent: "最近使用"; case .missing: "待填写"; case .type(let t): t; case .owner(let o): o }
+        switch self { case .all: L("全部"); case .recent: L("最近使用"); case .missing: L("待填写"); case .type(let t): D(t); case .owner(let o): D(o) }
     }
 }
 
@@ -368,21 +368,21 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $filter) {
-                Label("全部", systemImage: "tray.full").badge(store.cards.count).tag(Filter.all)
-                if !recent.isEmpty { Label("最近使用", systemImage: "clock.arrow.circlepath").tag(Filter.recent) }
-                if count(.missing) > 0 { Label("待填写", systemImage: "exclamationmark.circle").badge(count(.missing)).tag(Filter.missing) }
-                Section("类型") {
+                Label(L("全部"), systemImage: "tray.full").badge(store.cards.count).tag(Filter.all)
+                if !recent.isEmpty { Label(L("最近使用"), systemImage: "clock.arrow.circlepath").tag(Filter.recent) }
+                if count(.missing) > 0 { Label(L("待填写"), systemImage: "exclamationmark.circle").badge(count(.missing)).tag(Filter.missing) }
+                Section(L("类型")) {
                     ForEach(store.types.filter { count(.type($0)) > 0 }, id: \.self) { t in
-                        Label(t, systemImage: kinds[t]?.icon ?? "doc").badge(count(.type(t))).tag(Filter.type(t))
+                        Label(D(t), systemImage: kinds[t]?.icon ?? "doc").badge(count(.type(t))).tag(Filter.type(t))
                     }
                 }
-                Section("归属") {
+                Section(L("归属")) {
                     ForEach(Set(store.cards.map(\.归属)).filter { !$0.isEmpty }.sorted(), id: \.self) { o in
-                        Label(o, systemImage: o == "公司" ? "building.2" : "person").badge(count(.owner(o))).tag(Filter.owner(o))
+                        Label(D(o), systemImage: o == "公司" ? "building.2" : "person").badge(count(.owner(o))).tag(Filter.owner(o))
                     }
                 }
             }
-            .searchable(text: $search, placement: .sidebar, prompt: "搜索")
+            .searchable(text: $search, placement: .sidebar, prompt: L("搜索"))
             .searchFocused($finding)
             .safeAreaInset(edge: .bottom) { StatusBar() }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
@@ -392,23 +392,23 @@ struct MainView: View {
                     Tile(type: c.类型, size: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.名称).font(.body.weight(.medium)).lineLimit(1)
-                        Text(c.地址.isEmpty ? c.类型 : c.地址).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(c.地址.isEmpty ? D(c.类型) : c.地址).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
-                    if store.drafts[c.id]?.dirty == true { Circle().fill(.blue).frame(width: 7, height: 7).help("未保存") }
-                    if !c.缺密钥.isEmpty { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help("待填写") }
+                    if store.drafts[c.id]?.dirty == true { Circle().fill(.blue).frame(width: 7, height: 7).help(L("未保存")) }
+                    if !c.缺密钥.isEmpty { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help(L("待填写")) }
                     if let l = levels.first(where: { $0.id == c.权限 }), l.id != "问我" {   // 平常的不标，只标例外
-                        Image(systemName: l.icon).font(.caption).foregroundStyle(l.color).frame(width: 16).help("AI 使用：\(l.name)").accessibilityLabel(l.name)
+                        Image(systemName: l.icon).font(.caption).foregroundStyle(l.color).frame(width: 16).help(L("AI 使用：\(l.name)")).accessibilityLabel(l.name)
                     }
                 }
                 .padding(.vertical, 7).listRowSeparator(.hidden).tag(c.id)
             }
-            .overlay { if shown.isEmpty { ContentUnavailableView(search.isEmpty ? "没有卡片" : "无结果", systemImage: "magnifyingglass") } }
-            .navigationTitle(search.isEmpty ? (filter ?? .all).title : "搜索")
+            .overlay { if shown.isEmpty { ContentUnavailableView(search.isEmpty ? L("没有卡片") : L("无结果"), systemImage: "magnifyingglass") } }
+            .navigationTitle(search.isEmpty ? (filter ?? .all).title : L("搜索"))
             .navigationSplitViewColumnWidth(min: 270, ideal: 310)
             .toolbar {
-                Button { showLog = true } label: { Label("使用记录", systemImage: "clock") }.help("使用记录")
-                Button { adding = true } label: { Label("新建", systemImage: "plus") }.keyboardShortcut("n").help("新建")
+                Button { showLog = true } label: { Label(L("使用记录"), systemImage: "clock") }.help(L("使用记录"))
+                Button { adding = true } label: { Label(L("新建"), systemImage: "plus") }.keyboardShortcut("n").help(L("新建"))
             }
         } detail: {
             if let id = selected, let c = store.card, c.id == id {
@@ -422,11 +422,11 @@ struct MainView: View {
         .onChange(of: store.cards.isEmpty) { _, _ in jump() }
         .onChange(of: selected) { _, id in if let id { Task { await store.open(id) } } }
         .onChange(of: search) { _, s in if !s.isEmpty, let f = shown.first?.id { selected = f } }
-        .background { Button("查找") { finding = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
+        .background { Button(L("查找")) { finding = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true) }
         .onReceive(timer) { _ in Task { await store.refreshIfChanged() } }
         .sheet(isPresented: $adding) { NewCardView { id in selected = id; filter = .all; search = ""; store.editing.insert(id) } }
         .sheet(isPresented: $showLog) { LogView(only: nil) }
-        .alert(store.message ?? "", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button("好") {} }
+        .alert(store.message ?? "", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) { Button(L("好")) {} }
         .overlay(alignment: .bottom) {
             if let t = store.toast {
                 Label(t, systemImage: "checkmark").font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 9)
@@ -442,11 +442,11 @@ struct StatusBar: View {
     @EnvironmentObject var store: Store
     @Environment(\.openSettings) var openSettings
     var state: (text: String, icon: String, warn: Bool) {
-        if store.updated { return ("已更新，点此重新打开", "arrow.clockwise.circle.fill", true) }
-        if store.expired { return ("免询问已失效", "exclamationmark.triangle.fill", true) }
-        if store.allOpen { return ("所有程序免询问", "exclamationmark.triangle.fill", true) }
+        if store.updated { return (L("已更新，点此重新打开"), "arrow.clockwise.circle.fill", true) }
+        if store.expired { return (L("免询问已失效"), "exclamationmark.triangle.fill", true) }
+        if store.allOpen { return (L("所有程序免询问"), "exclamationmark.triangle.fill", true) }
         let on = store.agents.filter(\.granted).map(\.name)
-        return on.isEmpty ? ("设置", "gearshape", false) : (on.count == 1 ? "\(on[0]) 免询问" : "\(on.count) 个 Agent 免询问", "gearshape", false)
+        return on.isEmpty ? (L("设置"), "gearshape", false) : (on.count == 1 ? L("\(on[0]) 免询问") : L("\(on.count) 个 Agent 免询问"), "gearshape", false)
     }
     var body: some View {
         let s = state
@@ -458,7 +458,7 @@ struct StatusBar: View {
                 Text(s.text).lineLimit(1).foregroundStyle(s.warn ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 Spacer(minLength: 0)
             }.padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(store.updated ? "重新打开 AI KeyBox" : "打开设置")
+        }.buttonStyle(.plain).help(store.updated ? L("重新打开 AI KeyBox") : L("打开设置"))
     }
 }
 
@@ -492,26 +492,26 @@ struct DetailView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) { Spacer() }
                 ToolbarItemGroup(placement: .primaryAction) { if editing {
-                    Button("取消") { Task { await store.revert(card.id) } }.keyboardShortcut(.cancelAction)
-                    Button("完成") { finish() }.keyboardShortcut("s").buttonStyle(.borderedProminent)
+                    Button(L("取消")) { Task { await store.revert(card.id) } }.keyboardShortcut(.cancelAction)
+                    Button(L("完成")) { finish() }.keyboardShortcut("s").buttonStyle(.borderedProminent)
                 } else {
-                    Button("编辑") { store.editing.insert(card.id) }.keyboardShortcut("e")
+                    Button(L("编辑")) { store.editing.insert(card.id) }.keyboardShortcut("e")
                     Menu {
-                        Button("添加密钥…", systemImage: "key") { filling = Filling(name: nil) }
-                        Button("使用记录", systemImage: "clock") { showLog = true }
-                        Button("拷贝编号", systemImage: "number") { Store.copyPlain(card.id); store.toast = "已拷贝" }
-                    } label: { Label("更多", systemImage: "ellipsis") }.menuIndicator(.hidden)
+                        Button(L("添加密钥…"), systemImage: "key") { filling = Filling(name: nil) }
+                        Button(L("使用记录"), systemImage: "clock") { showLog = true }
+                        Button(L("拷贝编号"), systemImage: "number") { Store.copyPlain(card.id); store.toast = L("已拷贝") }
+                    } label: { Label(L("更多"), systemImage: "ellipsis") }.menuIndicator(.hidden)
                 } }
             }
             .sheet(item: $filling) { FillView(card: card, fixedName: $0.name) }
             .sheet(isPresented: $showLog) { LogView(only: card.id) }
-            .confirmationDialog("删除「\(label(deleting?.name ?? ""))」？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { s in
-                Button("删除", role: .destructive) { Task { await store.change("forget", ["id": card.id, "name": s.name]) } }
-            } message: { _ in Text("无法恢复") }
-            .alert("内容像是密码", isPresented: $warn) {
-                Button("修改", role: .cancel) {}
-                Button("仍然保存") { finish(force: true) }
-            } message: { Text("AI 能看到这里。密码请存为密钥。") }
+            .confirmationDialog(L("删除「\(label(deleting?.name ?? ""))」？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { s in
+                Button(L("删除"), role: .destructive) { Task { await store.change("forget", ["id": card.id, "name": s.name]) } }
+            } message: { _ in Text(L("无法恢复")) }
+            .alert(L("内容像是密码"), isPresented: $warn) {
+                Button(L("修改"), role: .cancel) {}
+                Button(L("仍然保存")) { finish(force: true) }
+            } message: { Text(L("AI 能看到这里。密码请存为密钥。")) }
     }
 
     // 平时只看：最上面一张大卡片说清是什么、在哪、怎么连，下面才是细节
@@ -520,29 +520,29 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 18) { hero; if card.权限 != "禁止", card.canConnect || !card.secrets.isEmpty { actions } }
                 if !card.secrets.isEmpty { secrets }
-                if !info.isEmpty { block("信息") { ForEach(info, id: \.self) { f in row(label(f[0])) { infoValue(f[1]) }.contextMenu { Button("拷贝") { copy(f[1]) } } } } }
-                if !card.body.isEmpty { block("说明") { note } }
-                block("AI 使用") { access }
+                if !info.isEmpty { block(L("信息")) { ForEach(info, id: \.self) { f in row(label(f[0])) { infoValue(f[1]) }.contextMenu { Button(L("拷贝")) { copy(f[1]) } } } } }
+                if !card.body.isEmpty { block(L("说明")) { note } }
+                block(L("AI 使用")) { access }
             }
             .frame(maxWidth: 700).padding(.horizontal, 36).padding(.top, 20).padding(.bottom, 44).frame(maxWidth: .infinity)
         }
     }
-    func copy(_ v: String) { Store.copyPlain(v); store.toast = "已拷贝" }
+    func copy(_ v: String) { Store.copyPlain(v); store.toast = L("已拷贝") }
     var hero: some View {
         let k = kinds[value("类型")] ?? Kind(icon: "doc.fill", color: .gray)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: k.icon).font(.title3.weight(.semibold))
-                Text([value("类型"), value("环境"), value("归属")].filter { !$0.isEmpty }.joined(separator: " · ")).font(.callout.weight(.medium))
+                Text([value("类型"), value("环境"), value("归属")].filter { !$0.isEmpty }.map(D).joined(separator: " · ")).font(.callout.weight(.medium))
             }.opacity(0.85)
             Spacer(minLength: 40)
             Text(value("名称")).font(.system(size: 32, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6).textSelection(.enabled)
             if !card.line.isEmpty {
                 HStack(spacing: 12) {
                     Text(card.line).font(.system(size: 17, design: .monospaced)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    Button { copy(card.line) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain).help("拷贝").accessibilityLabel("拷贝地址")
+                    Button { copy(card.line) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain).help(L("拷贝")).accessibilityLabel(L("拷贝地址"))
                 }.padding(.top, 8).opacity(0.92)
-                .contextMenu { if !value("host").isEmpty { Button("只拷贝地址") { copy(value("host")) } } }
+                .contextMenu { if !value("host").isEmpty { Button(L("只拷贝地址")) { copy(value("host")) } } }
             }
         }
         .foregroundStyle(.white).padding(26).frame(maxWidth: .infinity, minHeight: 190, alignment: .leading)
@@ -550,8 +550,8 @@ struct DetailView: View {
     }
     var actions: some View {
         HStack(spacing: 12) {
-            if card.canConnect { Button { Task { await store.openTerminal(card) } } label: { Label("在终端连接", systemImage: "terminal").padding(.horizontal, 8) }.buttonStyle(.borderedProminent) }
-            Button { Task { await store.copyCommand(card) } } label: { Label("拷贝命令", systemImage: "doc.on.doc").padding(.horizontal, 8) }.buttonStyle(.bordered).help(store.command(card))
+            if card.canConnect { Button { Task { await store.openTerminal(card) } } label: { Label(L("在终端连接"), systemImage: "terminal").padding(.horizontal, 8) }.fixedSize().buttonStyle(.borderedProminent) }
+            Button { Task { await store.copyCommand(card) } } label: { Label(L("拷贝命令"), systemImage: "doc.on.doc").padding(.horizontal, 8) }.fixedSize().buttonStyle(.bordered).help(store.command(card))
             Text(store.command(card)).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
         }.controlSize(.extraLarge)
     }
@@ -561,23 +561,23 @@ struct DetailView: View {
         return card.fields.filter { f in !shown.contains(f[0]) && !f[1].isEmpty && !who.contains(f) }
     }
     var secrets: some View {
-        block(who.isEmpty ? "密钥" : "登录", trailing: {
-            if store.vault == nil && card.secrets.contains(where: \.stored) { Button("显示明文") { Task { await store.unlock() } }.buttonStyle(.borderless).foregroundStyle(.tint) }
+        block(who.isEmpty ? L("密钥") : L("登录"), trailing: {
+            if store.vault == nil && card.secrets.contains(where: \.stored) { Button(L("显示明文")) { Task { await store.unlock() } }.buttonStyle(.borderless).foregroundStyle(.tint) }
         }) {
-            ForEach(who, id: \.self) { f in row(label(f[0])) { Text(f[1]).textSelection(.enabled); copyButton("拷贝\(label(f[0]))") { copy(f[1]) } } }
+            ForEach(who, id: \.self) { f in row(label(f[0])) { Text(f[1]).textSelection(.enabled); copyButton(L("拷贝\(label(f[0]))")) { copy(f[1]) } } }
             ForEach(card.secrets, id: \.self) { s in
                 row(label(s.name), label(s.name) == s.name ? nil : s.name) {   // 开发时要知道环境变量名
                     if s.stored {
                         if let v = store.plain[s.name] {
                             Text(v).font(.body.monospaced()).textSelection(.enabled).multilineTextAlignment(v.contains("\n") ? .leading : .trailing).accessibilityHidden(true)
-                        } else { Text("••••••••").foregroundStyle(.secondary).accessibilityLabel("已隐藏") }
-                        copyButton("拷贝\(label(s.name))") { Task { await store.copySecret(s.name) } }
-                    } else { Button("填写") { filling = Filling(name: s.name) }.buttonStyle(.borderless).foregroundStyle(.tint) }
+                        } else { Text("••••••••").foregroundStyle(.secondary).accessibilityLabel(L("已隐藏")) }
+                        copyButton(L("拷贝\(label(s.name))")) { Task { await store.copySecret(s.name) } }
+                    } else { Button(L("填写")) { filling = Filling(name: s.name) }.buttonStyle(.borderless).foregroundStyle(.tint) }
                 }
                 .contextMenu {
-                    Button("拷贝变量名") { copy(s.name) }
-                    if s.stored { Button("更换…") { filling = Filling(name: s.name) } }
-                    Button("删除…", role: .destructive) { deleting = s }
+                    Button(L("拷贝变量名")) { copy(s.name) }
+                    if s.stored { Button(L("更换…")) { filling = Filling(name: s.name) } }
+                    Button(L("删除…"), role: .destructive) { deleting = s }
                 }
             }
         }
@@ -590,15 +590,15 @@ struct DetailView: View {
     var effect: String {
         let on = store.agents.filter(\.granted).map(\.name)
         switch card.权限 {
-        case "自动": return "直接使用，不问你"
-        case "必问": return "每次都问你，免询问的 Agent 也一样"
-        case "禁止": return "AI 不能使用"
-        default: return on.isEmpty ? "使用前先问你" : "\(on.joined(separator: "、")) 直接使用，其他先问你"
+        case "自动": return L("直接使用，不问你")
+        case "必问": return L("每次都问你，免询问的 Agent 也一样")
+        case "禁止": return L("AI 不能使用")
+        default: return on.isEmpty ? L("使用前先问你") : L("\(on.joined(separator: comma)) 直接使用，其他先问你")
         }
     }
     var access: some View {
         row(effect) {
-            Picker("AI 使用", selection: Binding(get: { card.权限 }, set: { v in
+            Picker(L("AI 使用"), selection: Binding(get: { card.权限 }, set: { v in
                 if v != card.权限 { Task { await store.change("level", ["id": card.id, "level": v]) } }
             })) { ForEach(levels, id: \.id) { Text($0.name).tag($0.id) } }.labelsHidden().fixedSize()
         }
@@ -608,7 +608,7 @@ struct DetailView: View {
         else { Text(v).textSelection(.enabled).multilineTextAlignment(.trailing) }
     }
     func copyButton(_ name: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("拷贝").accessibilityLabel(name)
+        Button(action: act) { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help(L("拷贝")).accessibilityLabel(name)
     }
     func row<V: View>(_ title: String, _ sub: String? = nil, @ViewBuilder _ v: () -> V) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -639,36 +639,36 @@ struct DetailView: View {
     func options(_ all: [String], _ now: String) -> [String] { all.contains(now) ? all : all + [now] }
     @ViewBuilder var editor: some View {
         Section {
-            TextField("名称", text: head("名称"))
-            Picker("类型", selection: head("类型")) { ForEach(options(store.types, value("类型")), id: \.self) { Text($0) } }
-            TextField("环境", text: head("环境"), prompt: Text("生产"))
-            Picker("归属", selection: head("归属")) { ForEach(options(["个人", "公司"], value("归属")), id: \.self) { Text($0) } }
+            TextField(L("名称"), text: head("名称"))
+            Picker(L("类型"), selection: head("类型")) { ForEach(options(store.types, value("类型")), id: \.self) { Text(D($0)) } }
+            TextField(L("环境"), text: head("环境"), prompt: Text(L("生产")))
+            Picker(L("归属"), selection: head("归属")) { ForEach(options(["个人", "公司"], value("归属")), id: \.self) { Text(D($0)) } }
         }
-        Section("密钥") {
+        Section(L("密钥")) {
             ForEach(card.secrets, id: \.self) { s in
                 HStack(spacing: 10) {
-                    minus("删除\(label(s.name))") { deleting = s }
+                    minus(L("删除\(label(s.name))")) { deleting = s }
                     Text(label(s.name)).help(s.name)
                     Spacer()
-                    Button(s.stored ? "更换" : "填写") { filling = Filling(name: s.name) }.buttonStyle(.borderless).foregroundStyle(.tint)
+                    Button(s.stored ? L("更换") : L("填写")) { filling = Filling(name: s.name) }.buttonStyle(.borderless).foregroundStyle(.tint)
                 }
             }
-            plus("添加密钥") { filling = Filling(name: nil) }
+            plus(L("添加密钥")) { filling = Filling(name: nil) }
         }
-        Section("信息") {
+        Section(L("信息")) {
             ForEach(draft.fields) { $f in
                 if !headKeys.contains(f.key) {
                     HStack(spacing: 10) {
-                        minus("删除\(f.key)") { draft.wrappedValue.fields.removeAll { $0.id == f.id } }
+                        minus(L("删除\(label(f.key))")) { draft.wrappedValue.fields.removeAll { $0.id == f.id } }
                         if card.fields.contains(where: { $0[0] == f.key }) { Text(label(f.key)).frame(width: 110, alignment: .leading).lineLimit(1).help(f.key) }
-                        else { TextField("", text: $f.key, prompt: Text("名称")).labelsHidden().multilineTextAlignment(.leading).frame(width: 110) }
-                        TextField("", text: $f.value, prompt: Text("内容")).labelsHidden()
+                        else { TextField("", text: $f.key, prompt: Text(L("名称"))).labelsHidden().multilineTextAlignment(.leading).frame(width: 110) }
+                        TextField("", text: $f.value, prompt: Text(L("内容"))).labelsHidden()
                     }
                 }
             }
-            plus("添加信息") { draft.wrappedValue.fields.append(Field(key: "", value: "")) }
+            plus(L("添加信息")) { draft.wrappedValue.fields.append(Field(key: "", value: "")) }
         }
-        Section("说明") { TextEditor(text: draft.body).font(.body).frame(minHeight: 120).scrollContentBackground(.hidden) }
+        Section(L("说明")) { TextEditor(text: draft.body).font(.body).frame(minHeight: 120).scrollContentBackground(.hidden) }
     }
     func minus(_ name: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) { Image(systemName: "minus.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .red).font(.title3) }
@@ -688,14 +688,14 @@ struct DetailView: View {
 struct Panel<Content: View>: View {
     @Environment(\.dismiss) var dismiss
     let title: String; let width, height: CGFloat
-    var done = "完成"; var ready = true; var action: (() -> Void)?
+    var done = L("完成"); var ready = true; var action: (() -> Void)?
     @ViewBuilder let content: Content
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
                 Text(title).font(.headline)
                 HStack {
-                    if action != nil { Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.borderless).foregroundStyle(.tint) }
+                    if action != nil { Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.borderless).foregroundStyle(.tint) }
                     Spacer()
                     Button(done) { dismiss(); action?() }.keyboardShortcut(.defaultAction).buttonStyle(.borderless)
                         .fontWeight(.semibold).foregroundStyle(ready ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary)).disabled(!ready)
@@ -715,18 +715,18 @@ struct FillView: View {
     var nameOK: Bool { target.range(of: "^[A-Z][A-Z0-9_]+$", options: .regularExpression) != nil }
 
     var body: some View {
-        Panel(title: fixedName.map(label) ?? "添加密钥", width: 420, height: fixedName == nil ? 256 : 216, done: "存储",
+        Panel(title: fixedName.map(label) ?? L("添加密钥"), width: 420, height: fixedName == nil ? 256 : 216, done: L("存储"),
               ready: nameOK && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: {
             let v = value, n = target
             value = ""
-            Task { await store.change("set", ["id": card.id, "values": [n: v]], done: "已存储") }
+            Task { await store.change("set", ["id": card.id, "values": [n: v]], done: L("已存储")) }
         }) {
             Form {
                 if fixedName == nil {
-                    TextField("名称", text: Binding(get: { name }, set: { name = $0.uppercased().replacing(/[ \-]/, with: "_") }), prompt: Text("API_KEY"))
+                    TextField(L("名称"), text: Binding(get: { name }, set: { name = $0.uppercased().replacing(/[ \-]/, with: "_") }), prompt: Text("API_KEY"))
                 }
-                TextEditor(text: $value).font(.body.monospaced()).frame(height: 62).scrollContentBackground(.hidden).accessibilityLabel("内容")
-                Button("从文件选取…") {
+                TextEditor(text: $value).font(.body.monospaced()).frame(height: 62).scrollContentBackground(.hidden).accessibilityLabel(L("内容"))
+                Button(L("从文件选取…")) {
                     let p = NSOpenPanel()
                     p.showsHiddenFiles = true
                     if p.runModal() == .OK, let u = p.url, let s = try? String(contentsOf: u, encoding: .utf8) { value = s }
@@ -748,7 +748,7 @@ struct NewCardView: View {
         return String(latin.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" }.split(separator: "-").joined(separator: "-").prefix(50))
     }
     var body: some View {
-        Panel(title: "新建卡片", width: 400, height: 210, done: "新建", ready: !name.trimmingCharacters(in: .whitespaces).isEmpty && !id.isEmpty, action: {
+        Panel(title: L("新建卡片"), width: 400, height: 210, done: L("新建"), ready: !name.trimmingCharacters(in: .whitespaces).isEmpty && !id.isEmpty, action: {
             let v = id
             Task {
                 await store.change("new", ["id": v, "type": type, "name": name.trimmingCharacters(in: .whitespaces)])
@@ -756,9 +756,9 @@ struct NewCardView: View {
             }
         }) {
             Form {
-                Picker("类型", selection: $type) { ForEach(store.types, id: \.self) { Text($0) } }
-                TextField("名称", text: $name, prompt: Text("测试服务器"))
-                TextField("编号", text: Binding(get: { id }, set: { id = $0; edited = true }), prompt: Text("test-server"))
+                Picker(L("类型"), selection: $type) { ForEach(store.types, id: \.self) { Text(D($0)) } }
+                TextField(L("名称"), text: $name, prompt: Text(L("测试服务器")))
+                TextField(L("编号"), text: Binding(get: { id }, set: { id = $0; edited = true }), prompt: Text("test-server"))
             }
             .formStyle(.grouped).scrollDisabled(true)
             .onChange(of: name) { _, n in if !edited { id = Self.slug(n) } }
@@ -769,7 +769,7 @@ struct NewCardView: View {
 struct LogView: View {
     @EnvironmentObject var store: Store
     let only: String?
-    static let words = ["run": "使用", "connect": "连接", "ask": "请求填写", "init": "启用", "restore": "恢复", "本人解锁": "解锁", "本人查看": "查看明文", "本人复制": "拷贝", "弹窗显示": "弹窗显示明文", "长期授权": "打开免询问", "取消授权": "关闭免询问"]
+    static let words = ["run": L("使用"), "connect": L("连接"), "ask": L("请求填写"), "init": L("启用"), "restore": done("恢复"), "新建": done("新建"), "本人解锁": done("解锁"), "本人查看": L("查看明文"), "本人复制": done("拷贝"), "弹窗显示": L("弹窗显示明文"), "长期授权": L("打开免询问"), "取消授权": L("关闭免询问")]
     var days: [(String, [LogLine])] {
         let lines = store.log.filter { l in only.map { l.卡片.split(separator: ",").contains(Substring($0)) } ?? true }
         return Dictionary(grouping: lines) { String($0.时间.prefix(10)) }.sorted { $0.key > $1.key }
@@ -777,15 +777,15 @@ struct LogView: View {
     func day(_ s: String) -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "zh_CN")
         guard let d = f.date(from: s) else { return s }
-        if Calendar.current.isDateInToday(d) { return "今天" }
-        if Calendar.current.isDateInYesterday(d) { return "昨天" }
-        f.dateFormat = "M月d日 EEE"; return f.string(from: d)
+        if Calendar.current.isDateInToday(d) { return L("今天") }
+        if Calendar.current.isDateInYesterday(d) { return L("昨天") }
+        f.locale = Lang.locale; f.dateFormat = L("M月d日 EEE"); return f.string(from: d)
     }
     func name(_ ids: String) -> String {
-        ids.isEmpty ? "AI KeyBox" : ids.split(separator: ",").map { i in store.cards.first { $0.id == i }?.名称 ?? String(i) }.joined(separator: "、")
+        ids.isEmpty ? "AI KeyBox" : ids.split(separator: ",").map { i in store.cards.first { $0.id == i }?.名称 ?? String(i) }.joined(separator: comma)
     }
     var body: some View {
-        Panel(title: "使用记录", width: 640, height: 580) {
+        Panel(title: L("使用记录"), width: 640, height: 580) {
             Form {
                 ForEach(days, id: \.0) { d, lines in
                     Section(day(d)) {
@@ -794,8 +794,8 @@ struct LogView: View {
                                 Text(l.时间.dropFirst(11).prefix(5)).monospacedDigit()
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(only == nil ? name(l.卡片) : (Self.words[l.动作] ?? l.动作)).lineLimit(1)
-                                    Text(only == nil ? "\(l.谁) · \(Self.words[l.动作] ?? l.动作)" : l.谁).font(.callout)
+                                    Text(only == nil ? name(l.卡片) : (Self.words[l.动作] ?? D(l.动作))).lineLimit(1)
+                                    Text(only == nil ? "\(D(l.谁)) · \(Self.words[l.动作] ?? D(l.动作))" : D(l.谁)).font(.callout)
                                         .foregroundStyle(["被拒绝", "没人点", "没有填"].contains(l.动作) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                                     if ["run", "connect", "被拒绝", "没人点"].contains(l.动作), !l.详情.isEmpty {
                                         Text(l.详情.replacingOccurrences(of: "\n", with: " ")).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
@@ -807,7 +807,7 @@ struct LogView: View {
                 }
             }
             .formStyle(.grouped)
-            .overlay { if days.isEmpty { ContentUnavailableView("没有记录", systemImage: "clock") } }
+            .overlay { if days.isEmpty { ContentUnavailableView(L("没有记录"), systemImage: "clock") } }
         }
     }
 }
@@ -835,7 +835,7 @@ final class StayOpen: NSObject, NSApplicationDelegate {
         .defaultSize(width: 1180, height: 780)
         .commands {
             CommandGroup(replacing: .help) {}
-            CommandGroup(after: .appInfo) { Button(store.vault == nil ? "解锁" : "锁定") { if store.vault == nil { Task { await store.unlock() } } else { store.lock() } }.keyboardShortcut("l").disabled(store.setup) }
+            CommandGroup(after: .appInfo) { Button(store.vault == nil ? L("解锁") : L("锁定")) { if store.vault == nil { Task { await store.unlock() } } else { store.lock() } }.keyboardShortcut("l").disabled(store.setup) }
         }
         Settings { SettingsView().environmentObject(store) }
     }

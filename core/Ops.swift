@@ -43,14 +43,16 @@ func dlgConfirm(_ text: String, forever: Bool = false) -> Ask {
     #if DEBUG
     if Fake.dir != nil { Fake.note("confirms", text); let a = try? readText(Fake.dir! + "/allow"); if forever, Place.env["KNOKEY_FOREVER"] != nil { return .forever }; return a == "yes" ? .yes : a == "no" ? .no : .nobody }
     #endif
-    guard let r = osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" buttons {\"拒绝\", \"放行这一次\"\(forever ? ", \"以后不再问\"" : "")} cancel button \"拒绝\" with icon caution giving up after 300") else { return .no }
-    return r.contains("gave up:true") ? .nobody : r.contains("以后不再问") ? .forever : r.contains("放行这一次") ? .yes : .no
+    let no = L("拒绝"), once = L("放行这一次"), always = L("以后不再问")
+    guard let r = osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" buttons {\(([no, once] + (forever ? [always] : [])).map(quote).joined(separator: ", "))} cancel button \(quote(no)) with icon caution giving up after 300") else { return .no }
+    return r.contains("gave up:true") ? .nobody : r.contains(always) ? .forever : r.contains(once) ? .yes : .no
 }
 func dlgSecret(_ text: String) -> String? {
     #if DEBUG
     if Fake.dir != nil { Fake.note("shown", text); return Fake.answer() }
     #endif
-    return osa("activate\nset r to display dialog \(quote(text)) with title \"AI KeyBox\" default answer \"\" with hidden answer buttons {\"取消\", \"保存\"} default button \"保存\" cancel button \"取消\" giving up after 600\nif gave up of r then error number -128\nreturn text returned of r")
+    let no = quote(L("取消")), ok = quote(L("保存"))
+    return osa("activate\nset r to display dialog \(quote(text)) with title \"AI KeyBox\" default answer \"\" with hidden answer buttons {\(no), \(ok)} default button \(ok) cancel button \(no) giving up after 600\nif gave up of r then error number -128\nreturn text returned of r")
 }
 func dlgFile(_ text: String) -> String? {
     #if DEBUG
@@ -67,7 +69,8 @@ func dlgShow(_ text: String, _ value: String) -> Bool {
         return true
     }
     #endif
-    return osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\"取消\", \"我已存好\"} cancel button \"取消\"") != nil
+    let no = quote(L("取消"))
+    return osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\(no), \(quote(L("我已存好")))} cancel button \(no)") != nil
 }
 
 /// 把一个密钥显示给坐在电脑前的人。返回是否点了拷贝；内容绝不写到输出里。
@@ -75,18 +78,19 @@ func dlgReveal(_ title: String, _ value: String) -> Bool {
     #if DEBUG
     if Fake.dir != nil { Fake.note("revealed", title + "|" + value); return false }
     #endif
-    return osa("activate\nset r to display dialog \(quote(title)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\"拷贝\", \"关闭\"} default button \"关闭\" giving up after 60\nreturn button returned of r") == "拷贝"
+    let copy = L("拷贝"), close = quote(L("关闭"))
+    return osa("activate\nset r to display dialog \(quote(title)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\(quote(copy)), \(close)} default button \(close) giving up after 60\nreturn button returned of r") == copy
 }
 /// 要本人输登录密码或按指纹，每次都要，和卡片权限、全部放行无关。
 func askOwner(_ why: String) throws -> LAContext {
     let c = LAContext()
     #if DEBUG
-    if Fake.dir != nil { guard case .yes = dlgConfirm(why) else { throw fail("用户没有确认，没有显示。不要重复请求。") }; return c }
+    if Fake.dir != nil { guard case .yes = dlgConfirm(why) else { throw fail(L("用户没有确认，没有显示。不要重复请求。")) }; return c }
     #endif
     let done = DispatchSemaphore(value: 0); var ok = false
     c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: why) { r, _ in ok = r; done.signal() }
     if done.wait(timeout: .now() + 300) == .timedOut { c.invalidate() }
-    guard ok else { throw fail("用户没有确认，没有显示。不要重复请求。") }
+    guard ok else { throw fail(L("用户没有确认，没有显示。不要重复请求。")) }
     return c
 }
 
@@ -108,9 +112,10 @@ func caller() -> String {
     }
     return "终端"
 }
+var logFile: String { part(Place.box, "使用记录.log") }
 func log(_ action: String, _ id: String, _ detail: String) {
-    let p = Place.box + "/使用记录.log", d = String(mask(detail).prefix(500))
-    let line = "{" + [("时间", stamp("yyyy-MM-dd'T'HH:mm:ss")), ("谁", caller()), ("动作", action), ("卡片", id), ("详情", d)].map { "\(json($0.0)): \(json($0.1))" }.joined(separator: ", ") + "}\n"
+    let p = logFile, d = String(mask(detail).prefix(500)), w = { (s: String) in p.hasSuffix("/usage.log") ? logWords[s] ?? s : s }
+    let line = "{" + [("时间", stamp("yyyy-MM-dd'T'HH:mm:ss")), ("谁", w(caller())), ("动作", w(action)), ("卡片", id), ("详情", d)].map { "\(json(w($0.0))): \(json($0.1))" }.joined(separator: ", ") + "}\n"
     let fd = Darwin.open(p, O_WRONLY | O_APPEND | O_CREAT, 0o600)
     guard fd >= 0 else { return }
     _ = line.withCString { write(fd, $0, strlen($0)) }
@@ -131,12 +136,12 @@ final class Keyring {
         if ids[r.level] == nil { ids[r.level] = .enclave(try Age.local(readText(Place.keys + "/\(r.level).txt"), context)) }
         do { opened[r.value] = try Age.open(r.value, with: [ids[r.level]!]) }
         catch let e as Oops { throw e }
-        catch { throw fail("没有解开，可能是取消了登录密码窗口。没有改动任何东西。") }
+        catch { throw fail(L("没有解开，可能是取消了登录密码窗口。没有改动任何东西。")) }
         return opened[r.value]!
     }
     func values(_ c: Card) throws -> [String: String] {
         let have = stored(c.id); var out: [String: String] = [:]
-        for n in c.secrets { if let r = have[n], let v = try open(r)[n] { out[n] = v } else { throw fail("「\(c.name)」的 \(n) 解不开，请重新填一次。") } }
+        for n in c.secrets { if let r = have[n], let v = try open(r)[n] { out[n] = v } else { throw fail(L("「\(c.name)」的 \(n) 解不开，请重新填一次。")) } }
         return out
     }
 }
@@ -157,8 +162,8 @@ func approve(_ cards: [Card], _ target: String, _ command: String, self own: Boo
     var asks: [(must: Bool, plainAsk: Bool, rows: [Row])] = []
     func look() throws { asks = []; for c in cards {
         let lv = try level(c), have = stored(c.id), miss = c.secrets.filter { have[$0] == nil }
-        if lv == "禁止" { throw fail("「\(c.name)」设为禁止，AI 和命令都不能用，请用户自己处理。") }
-        if !miss.isEmpty { throw fail("「\(c.name)」还缺：\(miss.joined(separator: "、"))。运行 key ask \(c.id)，让用户在弹窗里填。") }
+        if lv == "禁止" { throw fail(L("「\(c.name)」设为禁止，AI 和命令都不能用，请用户自己处理。")) }
+        if !miss.isEmpty { throw fail(L("「\(c.name)」还缺：\(miss.joined(separator: comma))。运行 key ask \(c.id)，让用户在弹窗里填。")) }
         asks.append((lv == "必问", lv == "问我", c.secrets.map { have[$0]! }.filter { $0.level == "ask" }))
     } }
     try look()
@@ -174,16 +179,16 @@ func approve(_ cards: [Card], _ target: String, _ command: String, self own: Boo
     let (need, system) = check(pass), who = Grant.state.caller
     guard need, !(own && system && who == nil && caller() == "终端") else { return pass }
     let forever = who != nil && Grant.state.granted != true && !asks.contains(where: \.must)
-    let short = command.count <= 400 ? command : command.prefix(400) + "…\n（命令太长，共 \(command.count) 字，只显示前 400 字）"
-    let names = cards.map(\.name).joined(separator: "、"), ids = cards.map(\.id).joined(separator: ",")
-    let more = system ? "\n\n放行后，系统还会要你输登录密码。" + (forever ? "\n选「以后不再问」只输这一次，\(who!.name) 以后直接使用，随时能在 AI KeyBox 设置里关掉。" : "") : ""
-    switch dlgConfirm("\(caller()) 想使用：\(names)\n目标：\(target)\n\n要执行：\n\(short)" + more, forever: forever) {
+    let short = command.count <= 400 ? command : command.prefix(400) + L("…\n（命令太长，共 \(command.count) 字，只显示前 400 字）")
+    let names = cards.map(\.name).joined(separator: comma), ids = cards.map(\.id).joined(separator: ",")
+    let more = system ? L("\n\n放行后，系统还会要你输登录密码。") + (forever ? L("\n选「以后不再问」只输这一次，\(who!.name) 以后直接使用，随时能在 AI KeyBox 设置里关掉。") : "") : ""
+    switch dlgConfirm(L("\(D(caller())) 想使用：\(names)\n目标：\(target)\n\n要执行：\n\(short)") + more, forever: forever) {
     case .yes: return nil
     case .forever:
         do { try Grant.on(ids: [who!.id]) } catch { log("被拒绝", ids, command); throw error }
         return Grant.current()
-    case .nobody: log("没人点", ids, command); throw fail("窗口等了 5 分钟没人点，已取消。用户可能不在电脑前，先问用户再试。")
-    case .no: log("被拒绝", ids, command); throw fail("用户点了拒绝。不要重复请求，先问用户。")
+    case .nobody: log("没人点", ids, command); throw fail(L("窗口等了 5 分钟没人点，已取消。用户可能不在电脑前，先问用户再试。"))
+    case .no: log("被拒绝", ids, command); throw fail(L("用户点了拒绝。不要重复请求，先问用户。"))
     }
 }
 
@@ -251,7 +256,7 @@ enum Cleanup {
     }
 }
 func launch(_ argv: [String], _ env: [String: String], secrets: [String], interactive: Bool = false) throws -> Int32 {
-    guard let path = which(argv[0], env) else { throw fail("找不到命令：\(argv[0])") }
+    guard let path = which(argv[0], env) else { throw fail(L("找不到命令：\(argv[0])")) }
     Grant.refresh()   // 密钥已经拿到，保管员不用陪着命令跑完
     var acts: posix_spawn_file_actions_t?, attr: posix_spawnattr_t?, pid: pid_t = 0
     posix_spawn_file_actions_init(&acts); posix_spawnattr_init(&attr)
@@ -271,7 +276,7 @@ func launch(_ argv: [String], _ env: [String: String], secrets: [String], intera
     defer { (a + e).forEach { free($0) } }
     let rc = posix_spawn(&pid, path, &acts, &attr, a, e)
     ends.forEach { close($0) }; Cleanup.child = rc == 0 ? pid : 0
-    guard rc == 0 else { throw fail("启动不了：\(argv[0])（\(String(cString: strerror(rc)))）") }
+    guard rc == 0 else { throw fail(L("启动不了：\(argv[0])（\(String(cString: strerror(rc)))）")) }
     let g = DispatchGroup()
     for (fd, to) in outs {
         let m = Masker(secrets), h = FileHandle(fileDescriptor: fd, closeOnDealloc: true), o = FileHandle(fileDescriptor: to)
@@ -293,9 +298,11 @@ func launch(_ argv: [String], _ env: [String: String], secrets: [String], intera
 
 // MARK: 桌面软件的接口
 let fieldsOf: [(k: String, v: String)] = [
-    ("服务器", "host: \nport: 22\nuser: \n私钥文件: \n"), ("机器配置", "型号: \n系统: \n"), ("环境配置", "引用: \n"),
-    ("数据库", "引擎: postgres\nhost: \nport: \nuser: \n数据库: \nDB_PASSWORD: secret\n"), ("云账号", "控制台: \n"),
-    ("Webhook", "WEBHOOK_URL: secret\n"), ("网页账号", "网址: \n账号: \n")]
+    ("服务器", "host: \nport: 22\nuser: \n私钥文件: "), ("机器配置", "型号: \n系统: "), ("环境配置", "引用: "),
+    ("数据库", "引擎: postgres\nhost: \nport: \nuser: \n数据库: \nDB_PASSWORD: secret"), ("云账号", "控制台: "),
+    ("Webhook", "WEBHOOK_URL: secret"), ("网页账号", "网址: \n账号: ")]
+/// 给命令行看的类型名，和卡片文件里的写法一样。
+func typeNames() -> String { fieldsOf.map { english ? toEnglish("类型", $0.k).v : $0.k }.joined(separator: " ") }
 func brief(_ c: Card) throws -> [String: Any] {
     let host = c["host"] ?? "", user = c["user"] ?? "", have = stored(c.id)
     return ["id": c.id, "名称": c["名称"] ?? "", "类型": c["类型"] ?? "", "环境": c["环境"] ?? "", "权限": try level(c),
@@ -304,12 +311,12 @@ func brief(_ c: Card) throws -> [String: Any] {
 func rev(_ c: Card) -> String { SHA256.hash(data: fm.contents(atPath: c.path) ?? Data()).map { String(format: "%02x", $0) }.joined() }
 
 func newCard(_ id: String, _ kind: String, _ name: String) throws {
-    guard let f = fieldsOf.first(where: { $0.k == kind }), !name.trimmed.isEmpty else { throw fail("请选一个类型，并填写名称。") }
-    guard isID(id), id != "providers" else { throw fail("卡片 id 只能用小写字母、数字和连字符：\(id)") }
+    guard let f = fieldsOf.first(where: { $0.k == kind }), !name.trimmed.isEmpty else { throw fail(L("请选一个类型，并填写名称。")) }
+    guard isID(id), id != "providers" else { throw fail(L("卡片 id 只能用小写字母、数字和连字符：\(id)")) }
     try makeDirs()
-    let p = Place.box + "/卡片/\(id).md"
-    if fm.fileExists(atPath: p) { throw fail("已经有这张卡片：\(id)") }
-    try writePrivate(p, "---\n名称: \(name.replacingOccurrences(of: "\n", with: " "))\n类型: \(kind)\n环境: \n归属: 个人\n权限: 问我\n\(f.v)核验: \(today())\n---\n\n用途和注意事项写在这里。\n")
+    if fm.fileExists(atPath: part(Place.box, "卡片") + "/\(id).md") { throw fail(L("已经有这张卡片：\(id)")) }
+    let own = f.v.components(separatedBy: "\n").map { l -> (k: String, v: String) in let x = l.components(separatedBy: ": "); return (x[0], x[1]) }
+    try writeCard(id, [("名称", name.replacingOccurrences(of: "\n", with: " ")), ("类型", kind), ("环境", ""), ("归属", "个人"), ("权限", "问我")] + own + [("核验", today())], L("用途和注意事项写在这里。"))
 }
 
 func chooseBox(_ dir: String?) throws {
@@ -335,26 +342,26 @@ func localKey(_ l: String) throws -> String {
         #endif
         try writePrivate(p, Age.newLocal(confirm: confirm))
     }
-    guard let r = try readText(p).range(of: #"age1se1[a-z0-9]+"#, options: .regularExpression) else { throw fail("本机钥匙文件不对：\(p)") }
+    guard let r = try readText(p).range(of: #"age1se1[a-z0-9]+"#, options: .regularExpression) else { throw fail(L("本机钥匙文件不对：\(p)")) }
     return String(try readText(p)[r])
 }
 func enable(_ identity: String) throws {
-    guard recipients("ask").isEmpty else { throw fail("已经启用过，没有改动。") }
-    guard let id = Age.recovery(identity), let pub = Age.publicOf(identity) else { throw fail("恢复钥匙不对。") }
+    guard recipients("ask").isEmpty else { throw fail(L("已经启用过，没有改动。")) }
+    guard let id = Age.recovery(identity), let pub = Age.publicOf(identity) else { throw fail(L("恢复钥匙不对。")) }
     try makeDirs()
     try writeProviders(["auto": [try localKey("auto"), pub], "ask": [try localKey("ask"), pub]])
     for l in ["auto", "ask"] where try Age.open(Age.seal(["T": "ok"], to: recipients(l)), with: [.recovery(id)]) != ["T": "ok"] {
-        try? fm.removeItem(atPath: Place.box + "/密文/providers.toml"); throw fail("恢复演练没有通过，没有启用。")
+        try? fm.removeItem(atPath: part(Place.box, "密文") + "/providers.toml"); throw fail(L("恢复演练没有通过，没有启用。"))
     }
-    do { try Pins.save() } catch { try? fm.removeItem(atPath: Place.box + "/密文/providers.toml"); throw error }
-    log("init", "", "恢复演练通过")
+    do { try Pins.save() } catch { try? fm.removeItem(atPath: part(Place.box, "密文") + "/providers.toml"); throw error }
+    log("init", "", L("恢复演练通过"))
 }
 func restore(_ identity: String) throws -> Int {
-    guard let id = Age.recovery(identity), recipients("ask").contains(Age.publicOf(identity)!) else { throw fail("恢复钥匙不对，或者不是这一套密文的。没有改动任何东西。") }
-    let ids = ((try? fm.contentsOfDirectory(atPath: Place.box + "/密文")) ?? []).filter { $0.hasSuffix(".toml") && $0 != "providers.toml" }.map { String($0.dropLast(5)) }.sorted()
+    guard let id = Age.recovery(identity), recipients("ask").contains(Age.publicOf(identity)!) else { throw fail(L("恢复钥匙不对，或者不是这一套密文的。没有改动任何东西。")) }
+    let ids = ((try? fm.contentsOfDirectory(atPath: part(Place.box, "密文"))) ?? []).filter { $0.hasSuffix(".toml") && $0 != "providers.toml" }.map { String($0.dropLast(5)) }.sorted()
     var plain: [String: [String: String]] = [:]
     for i in ids { for r in stored(i).values where plain[r.value] == nil {
-        guard let v = try? Age.open(r.value, with: [.recovery(id)]) else { throw fail("\(i) 解不开，没有改动任何东西。") }
+        guard let v = try? Age.open(r.value, with: [.recovery(id)]) else { throw fail(L("\(i) 解不开，没有改动任何东西。")) }
         plain[r.value] = v
     } }
     var rec: [String: [String]] = [:]
@@ -365,7 +372,7 @@ func restore(_ identity: String) throws -> Int {
         for (n, r) in rows { if new[r.value] == nil { new[r.value] = try Age.seal(plain[r.value]!, to: recipients(r.level)) }; rows[n]!.value = new[r.value]! }
         try writeStore(i, rows)
     }
-    log("restore", "", "\(ids.count) 张卡片")
+    log("restore", "", L("\(ids.count) 张卡片"))
     return ids.count
 }
 
@@ -382,14 +389,14 @@ func relevel(_ c: Card, _ want: String, _ ring: Keyring) throws {
 func openedAll() -> [String]? { fm.contents(atPath: Place.keys + "/open-all.json").flatMap { try? JSONDecoder().decode([String].self, from: $0) } }
 func closeAll() throws -> Int {
     guard let ids = openedAll() else { return 0 }
-    let todo = try allCards().filter { try ids.contains($0.id) && level($0) == "自动" }, ring = Keyring("恢复询问")
+    let todo = try allCards().filter { try ids.contains($0.id) && level($0) == "自动" }, ring = Keyring(L("恢复询问"))
     for c in todo { try relevel(c, "问我", ring); try writeCard(c.id, withLevel(c, "问我"), c.body) }
-    try fm.removeItem(atPath: Place.keys + "/open-all.json"); log("恢复询问", "", "\(todo.count) 张卡片")
+    try fm.removeItem(atPath: Place.keys + "/open-all.json"); log("恢复询问", "", L("\(todo.count) 张卡片"))
     return todo.count
 }
 
 func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
-    func s(_ k: String) throws -> String { guard let v = q[k] as? String else { throw fail("缺少 \(k)") }; return v }
+    func s(_ k: String) throws -> String { guard let v = q[k] as? String else { throw fail(L("缺少 \(k)")) }; return v }
     func card(_ id: String) throws -> [String: Any] {
         let c = try readCard(id), have = stored(id), names = c.secrets
         return ["id": c.id, "rev": rev(c), "权限": try level(c), "body": c.body,
@@ -398,13 +405,13 @@ func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
     }
     switch op {
     case "list":
-        let cards = try allCards().map { c in try brief(c).merging(["归属": c["归属"] ?? "", "文本": mask((c.f.map(\.v) + [c.id] + c.f.map(\.k) + [c.body]).joined(separator: " ")).lowercased()]) { a, _ in a } }
+        let cards = try allCards().map { c in try brief(c).merging(["归属": c["归属"] ?? "", "文本": mask((c.f.map(\.v) + [c.id, D(c["类型"] ?? "")] + c.f.map(\.k) + [c.body]).joined(separator: " ")).lowercased()]) { a, _ in a } }
         return ["cards": cards, "ready": !recipients("ask").isEmpty && !fromOther(), "other": fromOther(), "types": fieldsOf.map(\.k), "open": openedAll() != nil]
     case "card": return try card(s("id"))
     case "enable": try enable(s("identity")); return [:]
     case "restore":
         if let d = q["box"] as? String {   // 先看清楚是不是，再把目录记下来
-            guard fm.fileExists(atPath: d + "/密文/providers.toml") else { throw fail("这个文件夹里没有 AI KeyBox 的数据。请选原来那台 Mac 上的整个 AI-KeyBox 文件夹。") }
+            guard fm.fileExists(atPath: part(d, "密文") + "/providers.toml") else { throw fail(L("这个文件夹里没有 AI KeyBox 的数据。请选原来那台 Mac 上的整个 AI-KeyBox 文件夹。")) }
             let old = Place.box; Place.box = d
             do { let n = try restore(s("identity")); try chooseBox(d); return ["count": n] } catch { Place.box = old; throw error }
         }
@@ -414,37 +421,39 @@ func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
     case "command": return ["path": try installCommand()]
     case "save":
         let c = try readCard(s("id")), body = try s("body")
-        guard rev(c) == q["rev"] as? String else { throw fail("这张卡片刚被别处改过，可能是 AI 改的，所以没有保存。请先复制你改的内容，再点「还原」载入最新的。") }
+        guard rev(c) == q["rev"] as? String else { throw fail(L("这张卡片刚被别处改过，可能是 AI 改的，所以没有保存。请先复制你改的内容，再点「还原」载入最新的。")) }
+        let en = englishCard(try readText(c.path).components(separatedBy: "\n---")[0])
         var fields: [(k: String, v: String)] = [], seen = Set(c.secrets + ["id", "权限"])
         for kv in q["fields"] as? [[String]] ?? [] where kv.count == 2 {
-            let k = kv[0].trimmed, v = kv[1].trimmed
+            var k = kv[0].trimmed; let v = kv[1].trimmed
+            if en { k = toInner(k, "").k }   // 英文卡片里再加一个 name，算重复
             if k.isEmpty && v.isEmpty { continue }
-            if k.isEmpty || k.contains(":") || k.contains("\n") || k.hasPrefix("#") || k.hasPrefix("-") || v.contains("\n") { throw fail("字段名不能为空，也不能有冒号；内容不能换行：\(k.isEmpty ? "（空）" : k)") }
-            if seen.contains(k) { throw fail("字段重复了：\(k)") }
-            if isVar(k) && v == "secret" { throw fail("\(k) 是密钥，请在「密钥」一栏添加。") }
+            if k.isEmpty || k.contains(":") || k.contains("\n") || k.hasPrefix("#") || k.hasPrefix("-") || v.contains("\n") { throw fail(L("字段名不能为空，也不能有冒号；内容不能换行：\(k.isEmpty ? L("（空）") : k)")) }
+            if seen.contains(k) { throw fail(L("字段重复了：\(k)")) }
+            if isVar(k) && v == "secret" { throw fail(L("\(k) 是密钥，请在「密钥」一栏添加。")) }
             seen.insert(k); fields.append((k, v))
         }
-        guard fields.contains(where: { $0.k == "名称" && !$0.v.isEmpty }) else { throw fail("「名称」不能删，也不能留空。") }
+        guard fields.contains(where: { $0.k == "名称" && !$0.v.isEmpty }) else { throw fail(L("「名称」不能删，也不能留空。")) }
         let found = Set(matches(fields.map { "\($0.k): \($0.v)" }.joined(separator: "\n") + "\n" + body).map(\.name)).sorted()
-        if !found.isEmpty && q["force"] as? Bool != true { return ["warn": "内容里有疑似明文密钥（\(found.joined(separator: "、"))）。卡片是 AI 能直接读的，密钥请放到「密钥」一栏。"] }
-        if ("\n" + body).contains("\n---\n") { throw fail("说明里不能有单独一行的 ---。") }
+        if !found.isEmpty && q["force"] as? Bool != true { return ["warn": L("内容里有疑似明文密钥（\(found.joined(separator: comma))）。卡片是 AI 能直接读的，密钥请放到「密钥」一栏。")] }
+        if ("\n" + body).contains("\n---\n") { throw fail(L("说明里不能有单独一行的 ---。")) }
         try writeCard(c.id, [fields[0], ("权限", level(c))] + fields.dropFirst() + c.secrets.map { ($0, "secret") }, body)
-        log("改卡片", c.id, "字段和说明")
+        log("改卡片", c.id, L("字段和说明"))
         return try card(c.id)
     case "new":
         try newCard(s("id"), s("type"), s("name")); log("新建", try s("id"), try s("type"))
         return try card(s("id"))
     case "set":
         let c = try readCard(s("id")); var new: [String: String] = [:]
-        if recipients("ask").isEmpty { throw fail("还没有启用。请先完成首次设置，保存恢复钥匙。") }
+        if recipients("ask").isEmpty { throw fail(L("还没有启用。请先完成首次设置，保存恢复钥匙。")) }
         for (n, v) in q["values"] as? [String: String] ?? [:] {
-            guard isVar(n) else { throw fail("密钥名要用大写字母、数字和下划线，例如 API_KEY。") }
-            if c.plain.contains(where: { $0.k == n }) { throw fail("\(n) 已经是普通字段，请先删掉那个字段。") }
-            if v.trimmed.isEmpty { throw fail("\(n) 还没有填内容。") }
+            guard isVar(n) else { throw fail(L("密钥名要用大写字母、数字和下划线，例如 API_KEY。")) }
+            if c.plain.contains(where: { $0.k == n }) { throw fail(L("\(n) 已经是普通字段，请先删掉那个字段。")) }
+            if v.trimmed.isEmpty { throw fail(L("\(n) 还没有填内容。")) }
             new[n] = v.trimmed.contains("\n") ? v : v.trimmed
         }
-        guard !new.isEmpty else { throw fail("没有要存的内容。") }
-        try saveSecrets(c, new); log("填密钥", c.id, "已存 " + new.keys.sorted().joined(separator: "、"))
+        guard !new.isEmpty else { throw fail(L("没有要存的内容。")) }
+        try saveSecrets(c, new); log("填密钥", c.id, L("已存 ") + new.keys.sorted().joined(separator: comma))
         return try card(c.id)
     case "forget":
         let c = try readCard(s("id")), n = try s("name"); var have = stored(c.id)
@@ -453,14 +462,14 @@ func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
         return try card(c.id)
     case "level":
         let c = try readCard(s("id")), want = try s("level"), order = ["禁止", "必问", "问我", "自动"]
-        guard levels[want] != nil else { throw fail("权限只能是 自动、问我、必问、禁止。") }
+        guard levels[want] != nil else { throw fail(L("权限只能是 自动、问我、必问、禁止。")) }
         // 放宽才确认，只问一次：要解开密文的，系统的登录密码就是确认；不用解开的才弹窗口
         let looser = order.firstIndex(of: want)! > order.firstIndex(of: try level(c))!, tight = ["必问", "禁止"].contains(want), was = try strict(c)
         let opens = stored(c.id).values.contains { $0.level != levels[want]! || tight != was }
-        let what = want == "自动" ? "以后 AI 直接使用，不再问你" : want == "问我" ? "以后 AI 使用时会问你，有长期授权的 Agent 直接使用" : "以后 AI 可以请求使用，每次都问你"
-        if looser && !opens { guard case .yes = dlgConfirm("「\(c.name)」改成\(want)？\n\n\(what)。") else { throw fail("没有确认，权限没变。") } }
-        let why = "把「\(c.name)」改成\(want)" + (looser ? "：\(what)" : ""), ring: Keyring
-        if looser && opens { do { ring = Keyring(try askOwner(why)) } catch { throw fail("没有确认，权限没变。") } }
+        let what = want == "自动" ? L("以后 AI 直接使用，不再问你") : want == "问我" ? L("以后 AI 使用时会问你，有长期授权的 Agent 直接使用") : L("以后 AI 可以请求使用，每次都问你")
+        if looser && !opens { guard case .yes = dlgConfirm(L("「\(c.name)」改成\(D(want))？\n\n\(what)。")) else { throw fail(L("没有确认，权限没变。")) } }
+        let why = L("把「\(c.name)」改成\(D(want))") + (looser ? L("：\(what)") : ""), ring: Keyring
+        if looser && opens { do { ring = Keyring(try askOwner(why)) } catch { throw fail(L("没有确认，权限没变。")) } }
         else { ring = Keyring(why); if !looser { ring.pass = Grant.current() } }   // 收紧不用登录密码
         try relevel(c, want, ring)
         try writeCard(c.id, withLevel(c, want), c.body); log("改权限", c.id, want)
@@ -470,16 +479,20 @@ func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
             try Grant.on(ids: i.map { [$0] } ?? [], path: o) } else { try Grant.off(s("id")) }
         return agentReply()
     case "regrant":   // 更新后失效的，一次重新打开
-        guard Grant.state.lost == true, let b = Grant.state.before, !b.isEmpty else { throw fail("没有要重新打开的授权。") }
+        guard Grant.state.lost == true, let b = Grant.state.before, !b.isEmpty else { throw fail(L("没有要重新打开的授权。")) }
         try Grant.on(ids: b); return agentReply()
     case "whoami": return ["agent": Grant.state.caller?.id ?? "", "granted": Grant.current() != nil]
     case "close_all": return ["count": try closeAll()]
     case "log":
-        let lines = ((try? readText(Place.box + "/使用记录.log")) ?? "").components(separatedBy: "\n").filter { !$0.isEmpty }.suffix(500)
-        return ["log": lines.reversed().compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }]
+        let lines = ((try? readText(logFile)) ?? "").components(separatedBy: "\n").filter { !$0.isEmpty }.suffix(500)
+        let back = flip(logWords)
+        return ["log": lines.reversed().compactMap { l -> [String: Any]? in
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: String] else { return nil }
+            return o["time"] == nil ? o : Dictionary(uniqueKeysWithValues: o.map { k, v in (back[k] ?? k, ["who", "action"].contains(k) ? back[v] ?? v : v) })
+        }]
     case "note":
         let id = q["id"] as? String ?? ""
         log(try s("action"), id.isEmpty ? "" : try readCard(id).id, q["detail"] as? String ?? ""); return [:]
-    default: throw fail("没有这个接口。")
+    default: throw fail(L("没有这个接口。"))
     }
 }

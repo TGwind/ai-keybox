@@ -54,23 +54,31 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         do { _ = try Age.open(sealed, with: [.enclave(try Age.local(real, quiet))]) } catch { opened = false }
         check(!opened, "「每次问我」的钥匙，没有本人确认就解不开")
 
-        for (cid, kind, name, own, vals, body) in [
+        let host = "db-example-very-long-hostname.internal.example.com"
+        for (cid, kind, name, own, vals, body) in (english ? [
+            ("demo-server", "服务器", "Example web server", "公司", ["host": "192.0.2.10", "user": "root"], "Runs the example site and its database.\n\n- Back up before changing config\n- A restart drops connections for about 10 seconds"),
+            ("demo-db", "数据库", "Example orders database", "公司", ["host": host], "Read-only account for reports."),
+            ("demo-cloud", "云账号", "Example cloud account", "个人", [:], "Used for DNS."),
+            ("demo-web", "网页账号", "Example billing site", "个人", [:], "Export the bill once a month.")] : [
             ("demo-server", "服务器", "示例生产服务器", "公司", ["host": "192.0.2.10", "user": "root"], "跑示例网站和数据库。\n\n- 改配置前先备份\n- 重启服务会断线约 10 秒"),
-            ("demo-db", "数据库", "示例业务数据库", "公司", ["host": "db-example-very-long-hostname.internal.example.com"], "只读账号，查报表用。"),
+            ("demo-db", "数据库", "示例业务数据库", "公司", ["host": host], "只读账号，查报表用。"),
             ("demo-cloud", "云账号", "示例云账号", "个人", [:], "域名解析用。"),
-            ("demo-web", "网页账号", "示例网页账号", "个人", [:], "每月导一次账单。")] as [(String, String, String, String, [String: String], String)] {
+            ("demo-web", "网页账号", "示例网页账号", "个人", [:], "每月导一次账单。")]) as [(String, String, String, String, [String: String], String)] {
             await s.change("new", ["id": cid, "type": kind, "name": name])
             guard let c = s.card else { return check(false, "建示例卡片") }
-            let f = c.fields.map { [$0[0], $0[0] == "归属" ? own : $0[0] == "环境" ? "生产" : vals[$0[0]] ?? $0[1]] }
+            let f = c.fields.map { [$0[0], $0[0] == "归属" ? own : $0[0] == "环境" ? L("生产") : vals[$0[0]] ?? $0[1]] }
             _ = try? await Local.api("save", ["id": cid, "rev": c.rev, "body": body, "fields": f])
         }
         await s.change("set", ["id": "demo-server", "values": ["SSH_PASSWORD": "dummy-ssh-1"]])
         await s.change("set", ["id": "demo-db", "values": ["DB_PASSWORD": "dummy-db-2"]])
         await s.change("set", ["id": "demo-cloud", "values": ["ACCESS_KEY_ID": "dummy-id-3", "ACCESS_KEY_SECRET": "dummy-secret-4"]])
         await s.change("level", ["id": "demo-cloud", "level": "自动"])
-        let web = Local.box + "/卡片/demo-web.md", t = try! String(contentsOfFile: web, encoding: .utf8)
+        let web = part(Local.box, "卡片") + "/demo-web.md", t = try! String(contentsOfFile: web, encoding: .utf8)
         try! t.replacingOccurrences(of: "\n---\n\n", with: "\nWEB_PASSWORD: secret\n---\n\n").write(toFile: web, atomically: true, encoding: .utf8)
         check(s.message == nil, "建好示例卡片")
+        let made = (try? String(contentsOfFile: part(Local.box, "卡片") + "/demo-server.md", encoding: .utf8)) ?? ""
+        let want = english ? ["type: server", "env: Production", "owner: company", "permission: ask"] : ["类型: 服务器", "环境: 生产", "归属: 公司", "权限: 问我"]
+        check(want.allSatisfy { made.contains("\n" + $0 + "\n") }, "卡片按当前语言写")
 
         // 换电脑：钥匙没了，只剩数据
         let away = Local.keys + "-old"
@@ -85,17 +93,17 @@ final class SelfTest: NSObject, NSApplicationDelegate {
     @MainActor func features() async {
         let s = Store.shared
         Store.board = NSPasteboard.withUniqueName(); Store.clearAfter = 1
-        let cardFile = Local.box + "/卡片/demo-server.md"
+        let cardFile = part(Local.box, "卡片") + "/demo-server.md"
         func pass() { Local.authenticate = { LAContext() } }
-        func deny() { Local.authenticate = { throw Oops(text: "已取消") } }
+        func deny() { Local.authenticate = { throw Oops(text: L("已取消")) } }
         deny(); await s.reload()
         check(s.cards.count == 4 && s.ready, "读出 4 张卡片")
         check(s.cards.first { $0.id == "demo-web" }?.缺密钥 == ["WEB_PASSWORD"], "认出没填的密钥")
 
         await s.open("demo-server")
-        s.drafts["demo-server"]?.body += "\n- 新加一行"; s.drafts["demo-server"]?.dirty = true
+        s.drafts["demo-server"]?.body += (english ? "\n- New line" : "\n- 新加一行"); s.drafts["demo-server"]?.dirty = true
         let w1 = await s.save("demo-server")
-        check(w1 == nil && s.card?.body.hasSuffix("新加一行") == true && s.drafts["demo-server"]?.dirty == false, "改说明并保存")
+        check(w1 == nil && s.card?.body.hasSuffix(english ? "New line" : "新加一行") == true && s.drafts["demo-server"]?.dirty == false, "改说明并保存")
 
         s.drafts["demo-server"]?.body += "\n密码：Abc12345!"; s.drafts["demo-server"]?.dirty = true
         let w2 = await s.save("demo-server")
@@ -157,7 +165,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         await s.grant("claude", false); check(!s.expired, "关掉以后不算失效")
         let tool = root + "/tool"; try! "1".write(toFile: tool, atomically: true, encoding: .utf8); let was = Local.stamp(tool)
         try! "1".write(toFile: tool, atomically: true, encoding: .utf8); check(Local.stamp(tool) != was && Local.stamp(Local.program) == Local.started, "软件被换成新版能看出来")
-        Local.authenticate = { throw Oops(text: "已取消") }
+        Local.authenticate = { throw Oops(text: L("已取消")) }
 
         await s.open("demo-server"); let srv = s.card!
         check(srv.canConnect && srv.line == "root@192.0.2.10" && s.command(srv) == "~/.local/bin/key connect demo-server", "服务器给连接命令")
@@ -168,7 +176,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
 
         // 备份：拷贝一份，和推送到 Git
         let copyTo = try? Backup.copy(Local.box, to: URL(fileURLWithPath: root))
-        check(copyTo.map { fm.fileExists(atPath: $0.path + "/密文/providers.toml") && !fm.fileExists(atPath: $0.path + "/使用记录.log") } == true, "拷贝一份备份，不带使用记录")
+        check(copyTo.map { fm.fileExists(atPath: part($0.path, "密文") + "/providers.toml") && !fm.fileExists(atPath: part($0.path, "使用记录.log")) } == true, "拷贝一份备份，不带使用记录")
         let none = await Backup.state(Local.box); check(none == nil, "不是 Git 仓库就不提 Git")
         do {
             let far = root + "/far.git"; try fm.createDirectory(atPath: far, withIntermediateDirectories: true); _ = try await Backup.git(far, ["init", "-q", "--bare", "-b", "main"])
@@ -176,15 +184,18 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             try "x".write(toFile: Local.box + "/别的文件", atomically: true, encoding: .utf8)
             let a = await Backup.state(Local.box); try await Backup.push(Local.box); let b = await Backup.state(Local.box)
             let files = try await Backup.git(far, ["ls-tree", "-r", "--name-only", "main"])
-            check((a?.pending ?? 0) > 5 && b?.pending == 0 && b?.last != nil && files.contains("密文/providers.toml") && !files.contains("别的文件") && !files.contains("使用记录"), "推送备份，只带卡片和密文")
-            try fm.moveItem(atPath: far, toPath: far + "-x"); try "\n".write(toFile: Local.box + "/卡片/.t", atomically: true, encoding: .utf8)
+            check((a?.pending ?? 0) > 5 && b?.pending == 0 && b?.last != nil && files.contains(english ? "secrets/providers.toml" : "密文/providers.toml") && !files.contains("别的文件") && !files.contains("使用记录") && !files.contains("usage.log"), "推送备份，只带卡片和密文")
+            try fm.moveItem(atPath: far, toPath: far + "-x"); try "\n".write(toFile: part(Local.box, "卡片") + "/.t", atomically: true, encoding: .utf8)
             var failed = false; do { try await Backup.push(Local.box) } catch { failed = true }
             let c = await Backup.state(Local.box); check(failed && (c?.pending ?? 0) > 0, "推送失败会报错，仍算没备份")
-            try fm.removeItem(atPath: Local.box + "/卡片/.t"); try fm.removeItem(atPath: Local.box + "/别的文件"); try fm.removeItem(atPath: Local.box + "/.git")
+            try fm.removeItem(atPath: part(Local.box, "卡片") + "/.t"); try fm.removeItem(atPath: Local.box + "/别的文件"); try fm.removeItem(atPath: Local.box + "/.git")
         } catch { check(false, "备份测试出错：\(error)") }
 
         s.handle(URL(string: "knokey://card/没有这张")!); let none1 = s.goTo; s.handle(URL(string: "knokey://card/demo-db")!)
         check(none1 == nil && s.goTo == "demo-db", "从外面打开指定卡片"); s.goTo = nil
+        check(Bundle.main.preferredLocalizations.first == (english ? "en" : "zh-Hans"), "系统菜单和按钮也是当前语言")
+        try? s.saveLanguage("en"); let kept = try? String(contentsOfFile: Lang.file, encoding: .utf8), menus = Prefs.all.persistentDomain(forName: Prefs.name)?["AppleLanguages"] as? [String]
+        try? s.saveLanguage(""); check(kept == "en" && menus == ["en"] && Prefs.all.persistentDomain(forName: Prefs.name)?["AppleLanguages"] == nil && (try? String(contentsOfFile: Lang.file, encoding: .utf8)) == "", "选的语言会记下来，也能改回跟随系统")
         s.setUnlockFor(900); check(Store.unlockFor == 900, "可以改明文显示时长"); s.setUnlockFor(3600)
 
         await s.open("demo-server")
@@ -200,10 +211,10 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         await s.revert("demo-server")
         await s.change("forget", ["id": "demo-server", "name": "NEW_TOKEN"])
         check(s.card?.secrets.map(\.name) == ["SSH_PASSWORD"], "删除密钥")
-        let log = (try? String(contentsOfFile: Local.box + "/使用记录.log", encoding: .utf8)) ?? ""
-        check(log.contains("本人解锁") && !log.contains("dummy"), "使用记录有解锁，没有原文")
+        let log = (try? String(contentsOfFile: part(Local.box, "使用记录.log"), encoding: .utf8)) ?? ""
+        check(log.contains(english ? "user-unlock" : "本人解锁") && !log.contains("dummy"), "使用记录有解锁，没有原文")
         await s.change("level", ["id": "demo-cloud", "level": "自动"])
-        await s.change("new", ["id": "demo-hook", "type": "Webhook", "name": "示例通知"])
+        await s.change("new", ["id": "demo-hook", "type": "Webhook", "name": english ? "Example alerts" : "示例通知"])
         await s.change("set", ["id": "demo-hook", "values": Dictionary(uniqueKeysWithValues: s.card!.secrets.map { ($0.name, "dummy-8") })])
         await s.change("level", ["id": "demo-hook", "level": "禁止"])
         check(s.message == nil && s.cards.count == 5, "新建卡片并设成禁止")
@@ -247,6 +258,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             c.sceneBridgingOptions = .all
             let w = NSWindow(contentViewController: c)
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            w.title = "AI KeyBox"
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             if let size { w.setContentSize(size) }
             w.setFrameOrigin(NSPoint(x: -20000, y: 0)); w.orderBack(nil)
@@ -255,12 +267,12 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             w.orderOut(nil)
         }
         Local.authenticate = { LAContext() }; await s.unlock()
-        _ = try? await Local.run(["run", "demo-cloud", "--", "/bin/echo", "同步域名解析"], input: Data()); await s.reload()
+        _ = try? await Local.run(["run", "demo-cloud", "--", "/bin/echo", english ? "sync DNS records" : "同步域名解析"], input: Data()); await s.reload()
         check(s.recent == ["demo-cloud"], "用过的卡片进「最近使用」")
         await shot("状态-没授权", NSSize(width: 220, height: 80), StatusBar())
         allow(true); await s.grant("claude", true); s.toast = nil; await s.open("demo-server"); await shot("状态-已授权", NSSize(width: 220, height: 80), StatusBar())
         await shot("主界面", NSSize(width: 1180, height: 780), MainView(filter: nil, selected: "demo-server"))
-        await s.open("demo-cloud"); await shot("云账号", NSSize(width: 1180, height: 780), MainView(filter: nil, selected: "demo-cloud")); s.lock(); Local.authenticate = { throw Oops(text: "已取消") }
+        await s.open("demo-cloud"); await shot("云账号", NSSize(width: 1180, height: 780), MainView(filter: nil, selected: "demo-cloud")); s.lock(); Local.authenticate = { throw Oops(text: L("已取消")) }
         await shot("主界面-深色-最小", NSSize(width: 920, height: 580), dark: true, MainView(filter: nil, selected: "demo-cloud"))
         await s.open("demo-server"); s.editing = ["demo-server"]
         await shot("编辑", NSSize(width: 1040, height: 820), MainView(selected: "demo-server"))
@@ -268,7 +280,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         s.editing = []
         await shot("添加密钥", nil, FillView(card: s.card!, fixedName: nil, name: "API_KEY", value: "dummy"))
         await shot("更换密钥-深色", nil, dark: true, FillView(card: s.card!, fixedName: "SSH_PASSWORD", value: "l1\nl2"))
-        await shot("新建卡片", nil, NewCardView(done: { _ in }, name: "测试服务器 2", id: NewCardView.slug("测试服务器 2")))
+        await shot("新建卡片", nil, NewCardView(done: { _ in }, name: L("测试服务器") + " 2", id: NewCardView.slug(L("测试服务器") + " 2")))
         await shot("使用记录", nil, LogView(only: nil))
         await s.loadAgents(); let win = NSSize(width: 860, height: 600)
         await shot("设置1-欢迎", win, SetupView())

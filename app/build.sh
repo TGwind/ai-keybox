@@ -5,12 +5,12 @@
 # 设了 KNOKEY_SIGN（钥匙串里的 Developer ID 证书名）就正式签名，没设就用本机临时签名。
 set -e
 cd "$(dirname "$0")"
-VERSION=1.6.1; BUILD=8
+VERSION=1.7.0; BUILD=9
 APP="$1/AI-KeyBox.app"; mkdir -p "$1"; T=$(mktemp -d "$1/.build.XXXXXX"); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/AI-KeyBox.app/Contents/MacOS" "$T/AI-KeyBox.app/Contents/Resources" "$T/AI-KeyBox.app/Contents/Helpers"; C="$T/AI-KeyBox.app/Contents"
-FLAGS="-O"; SRC="Knokey.swift Setup.swift Settings.swift Vault.swift ../core/Age.swift"
+FLAGS="-O"; SRC="Knokey.swift Setup.swift Settings.swift Vault.swift ../core/Age.swift ../core/Lang.swift ../core/English.swift"
 [ "$2" = debug ] && { FLAGS="-Onone -D DEBUG"; SRC="$SRC SelfTest.swift"; }
-CORE="../core/Age.swift ../core/Box.swift ../core/Ops.swift ../core/Extras.swift ../core/Grant.swift ../core/main.swift"
+CORE="../core/Age.swift ../core/Box.swift ../core/Ops.swift ../core/Extras.swift ../core/Grant.swift ../core/Lang.swift ../core/English.swift ../core/main.swift"
 swiftc $FLAGS -swift-version 5 -enable-bare-slash-regex -parse-as-library -target arm64-apple-macos15.0 $SRC -o "$C/MacOS/Knokey" & A=$!
 swiftc $FLAGS -swift-version 5 -target arm64-apple-macos15.0 $CORE -o "$C/Helpers/key" & B=$!
 if [ "$2" = debug ]; then sh ../core/keeper/build.sh "$C/Helpers/Knokey" debug; else
@@ -33,7 +33,8 @@ cat > "$C/Info.plist" <<P
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$BUILD</string>
-<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>io.github.tgwind.knokey</string><key>CFBundleURLSchemes</key><array><string>knokey$([ "$2" = debug ] && echo -selftest)</string></array></dict></array>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
