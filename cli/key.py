@@ -1,5 +1,7 @@
 #!/usr/bin/python3 -I
-"""key：Knokey（钥匙管家）的命令。面向 AI Agent 的密钥管理工具。
+# SPDX-FileCopyrightText: 2026 TGwind
+# SPDX-License-Identifier: MIT
+"""key：AI KeyBox（钥匙管家）的命令。面向 AI Agent 的密钥管理工具。
 
 说明写在卡片里，谁都能读；密钥单独加密，只能代为使用，没有显示密钥的命令。
 
@@ -11,7 +13,7 @@
   key new <卡片id> <类型> <名称> 新建卡片，类型：服务器 机器配置 环境配置 数据库 云账号 Webhook 网页账号
   key scan <目录或文件…>         找明文密钥，只报位置和类型
   key import <计划.json> [--apply]   把旧笔记里的明文加密存好，比对一致后，笔记里换成引用
-  key init [目录]                第一次使用：生成本机钥匙，保存恢复钥匙。卡片和密文默认放 ~/Knokey
+  key init [目录]                第一次使用：生成本机钥匙，保存恢复钥匙。卡片和密文默认放 ~/AI-KeyBox
   key restore [目录]             换电脑时用恢复钥匙重新启用
 
 给 AI：需要连接信息先 key find；缺密钥就 key ask，不要让用户把密钥发到聊天里。
@@ -22,9 +24,9 @@ from pathlib import Path
 
 HOME = Path.home()
 KEYS = HOME / ".config/knokey"
-BOX = Path((KEYS / "box").read_text(encoding="utf8").strip()) if (KEYS / "box").exists() else HOME / "Knokey"  # 卡片和密文的目录
+BOX = Path((KEYS / "box").read_text(encoding="utf8").strip()) if (KEYS / "box").exists() else HOME / ("Knokey" if (HOME / "Knokey/密文").exists() else "AI-KeyBox")  # 卡片和密文的目录
 TOOLS = Path(__file__).resolve().parent
-TITLE = "Knokey 钥匙管家"
+TITLE = "AI KeyBox 钥匙管家"
 LEVELS = {"自动": "auto", "问我": "ask", "禁止": "ask"}
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 VAR = re.compile(r"[A-Z][A-Z0-9_]+")
@@ -402,7 +404,7 @@ def caller():
         r = subprocess.run(["/bin/ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True).stdout.split(None, 1)
         if len(r) < 2:
             break
-        for word, name in (("knokey.app", "管理软件"), ("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor")):
+        for word, name in (("ai-keybox.app", "管理软件"), ("knokey.app", "管理软件"), ("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor")):
             if word in r[1].lower():
                 return name
         pid = int(r[0])
@@ -789,7 +791,7 @@ def cmd_import(args):
     left, short = [], sum(len(j["值"]) < 8 for j in jobs)
     values = {j["值"].encode("utf8"): "%s.%s" % (j["卡片"], j["变量"]) for j in jobs if len(j["值"]) >= 8}
     where = [root]
-    if root == HOME:  # Knokey 直接放在用户目录下时，只搜笔记所在的文件夹，不扫整个用户目录
+    if root == HOME:  # AI KeyBox 直接放在用户目录下时，只搜笔记所在的文件夹，不扫整个用户目录
         where = [BOX] + sorted({root / p if (root / p).parent == HOME else (root / p).parent for p in notes})
     for f in dict.fromkeys(f for w in where for f in scan_files([str(w)])):
         if not Path(f).is_file() or Path(f).stat().st_size > 20_000_000:

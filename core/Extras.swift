@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 连接 Agent。
 import CryptoKit
 import Foundation
@@ -6,12 +8,12 @@ import Foundation
 struct Agent { let id, name, folder, file: String }
 let agents = [Agent(id: "claude", name: "Claude Code", folder: ".claude", file: "CLAUDE.md"),
               Agent(id: "codex", name: "Codex", folder: ".codex", file: "AGENTS.md")]
-let ruleHead = "<!-- Knokey 开始：由 Knokey 写入，可以在它的设置里关掉 -->", ruleTail = "<!-- Knokey 结束 -->"
+let ruleHead = "<!-- AI KeyBox 开始：由 AI KeyBox 写入，可以在它的设置里关掉 -->", ruleTail = "<!-- AI KeyBox 结束 -->"
 
 func ruleText(_ cmd: String) -> String { """
 ## 连接信息和密钥
 
-需要服务器、数据库、云账号、API 密钥等连接信息时，先用 Knokey 查。不要自己翻文件找密钥，也不要让用户把密钥发到聊天里。
+需要服务器、数据库、云账号、API 密钥等连接信息时，先用 AI KeyBox 查。不要自己翻文件找密钥，也不要让用户把密钥发到聊天里。
 
 - `\(cmd) find 关键词`：搜卡片；`\(cmd) show 卡片`：看说明和配置，密钥内容不可读
 - `\(cmd) connect 卡片 -- 命令`：连服务器或数据库
@@ -21,23 +23,23 @@ func ruleText(_ cmd: String) -> String { """
 - 用户拒绝后不要重复请求，先问用户
 """ }
 
-/// 命令的固定入口。名字 key 被别的程序占用时改用 knokey，不覆盖别人的。
+/// 命令的固定入口。名字 key 被别的程序占用时改用 ai-keybox，不覆盖别人的。
 func installCommand() throws -> String {
     let dir = Place.home + "/.local/bin", me = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
     // 安装包和系统临时隔离的位置都是只读磁盘，命令入口指过去会失效
-    if (try? URL(fileURLWithPath: me).resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true { throw fail("请先把 Knokey 拖进「应用程序」，再从那里打开。") }
+    if (try? URL(fileURLWithPath: me).resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true { throw fail("请先把 AI KeyBox 拖进「应用程序」，再从那里打开。") }
     try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    for name in ["key", "knokey"] {
+    for name in ["key", "ai-keybox"] {
         let p = dir + "/" + name, to = try? fm.destinationOfSymbolicLink(atPath: p)
         if to == me { return "~/.local/bin/" + name }
         if to == nil && fm.fileExists(atPath: p) { continue }
-        if let to, !to.contains("Knokey.app/"), !to.hasSuffix("/cli/key.py"), fm.fileExists(atPath: p) { continue }
+        if let to, !to.contains("AI-KeyBox.app/"), !to.contains("Knokey.app/"), !to.hasSuffix("/cli/key.py"), fm.fileExists(atPath: p) { continue }
         let tmp = dir + "/.knokey-" + UUID().uuidString.prefix(8)
         try fm.createSymbolicLink(atPath: tmp, withDestinationPath: me)
         guard rename(tmp, p) == 0 else { try? fm.removeItem(atPath: tmp); throw fail("写不了 \(p)") }
         return "~/.local/bin/" + name
     }
-    throw fail("~/.local/bin 里的 key 和 knokey 都被别的程序占用了。")
+    throw fail("~/.local/bin 里的 key 和 ai-keybox 都被别的程序占用了。")
 }
 private func ruleFile(_ a: Agent) -> URL { URL(fileURLWithPath: "\(Place.home)/\(a.folder)/\(a.file)").resolvingSymlinksInPath() }
 private func ruleRange(_ t: String) -> Range<String.Index>? {

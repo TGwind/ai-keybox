@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 卡片、密文和明文特征。文件格式与 Python 版相同。
 import CryptoKit
 import Foundation
@@ -10,11 +12,11 @@ struct Place {
     static let env = ProcessInfo.processInfo.environment
     static let home = env["KNOKEY_HOME"] ?? fm.homeDirectoryForCurrentUser.path
     static let keys = env["KNOKEY_KEYS"] ?? home + "/.config/knokey"
-    static let first = env["KNOKEY_BOX"] ?? home + "/Knokey"
+    static let first = env["KNOKEY_BOX"] ?? home + "/AI-KeyBox"
     #else
     static let home = fm.homeDirectoryForCurrentUser.path
     static let keys = home + "/.config/knokey"
-    static let first = home + "/Knokey"
+    static let first = FileManager.default.fileExists(atPath: home + "/Knokey/密文") ? home + "/Knokey" : home + "/AI-KeyBox"   // 改名前的数据留在原处
     #endif
     static var box: String = (try? readText(keys + "/box"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? first
 }

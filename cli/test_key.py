@@ -1,4 +1,6 @@
 #!/usr/bin/python3
+# SPDX-FileCopyrightText: 2026 TGwind
+# SPDX-License-Identifier: MIT
 """全部用假数据和临时目录，不碰真实密文，不弹窗。运行：python3 test_key.py"""
 import base64, urllib.parse, contextlib, datetime, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -350,7 +352,7 @@ class Import(Case):
              {"正则": r"(?m)^192\.0\.2\.1\nroot\n(\S+)$", "卡片": "srv", "变量": "SSH_PASSWORD"})
 
     def test_search_stays_near_notes(self):
-        """Knokey 直接放在用户目录下时，导入后不扫整个用户目录。"""
+        """AI KeyBox 直接放在用户目录下时，导入后不扫整个用户目录。"""
         home, os.environ["PATH"] = key.HOME, "%s/.local/bin:%s" % (key.HOME, os.environ["PATH"])
         self.addCleanup(setattr, key, "HOME", home)
         key.HOME = self.root
@@ -571,7 +573,7 @@ class Shop(Api):
             self.api("agent", id="claude", on=True)
             self.api("agent", id="claude", on=True)
             t = f.read_text(encoding="utf8")
-            self.assertEqual((t.startswith(old or "<!--"), t.count("Knokey 开始"), state()["claude"]), (True, 1, (True, True)))
+            self.assertEqual((t.startswith(old or "<!--"), t.count("AI KeyBox 开始"), state()["claude"]), (True, 1, (True, True)))
             self.assertIn("`~/.local/bin/key find", t)
             self.api("agent", id="claude", on=False)
             self.assertEqual(f.read_text(encoding="utf8").rstrip("\n") if f.exists() else None, old if old is None else old.rstrip("\n"))
@@ -581,13 +583,13 @@ class Shop(Api):
         f.unlink()
         f.symlink_to(real)
         self.api("agent", id="claude", on=True)
-        self.assertTrue(f.is_symlink() and "Knokey 开始" in real.read_text(encoding="utf8"))
+        self.assertTrue(f.is_symlink() and "AI KeyBox 开始" in real.read_text(encoding="utf8"))
         self.api("agent", id="claude", on=False)
         self.assertEqual(real.read_text(encoding="utf8"), "真正的文件\n")
         self.assertEqual(os.path.realpath(link), os.path.realpath(BIN))
         link.unlink()
         link.write_text("别人的程序")
-        self.assertEqual(self.api("command"), {"path": "~/.local/bin/knokey"})
+        self.assertEqual(self.api("command"), {"path": "~/.local/bin/ai-keybox"})
         self.assertEqual(link.read_text(), "别人的程序")
 
     def test_mask(self):
@@ -702,7 +704,7 @@ class Shop(Api):
         shutil.rmtree(key.KEYS)
         shutil.rmtree(key.BOX)
         self.make_keys(key.KEYS)
-        self.assertIn("没有 Knokey 的数据", self.api("restore", identity=identity, box=str(self.root))["error"])
+        self.assertIn("没有 AI KeyBox 的数据", self.api("restore", identity=identity, box=str(self.root))["error"])
         self.assertIn("恢复钥匙不对", self.api("restore", identity=key.bech32("age-secret-key-", os.urandom(32)).upper(), box=str(moved))["error"])
         self.assertFalse((key.KEYS / "box").exists())
         self.assertEqual(self.api("restore", identity=identity, box=str(moved)), {"count": 1})
@@ -869,7 +871,7 @@ class Attack(Shop):
         self.api("grant", id="claude", on=True)
         n, (code, o, e) = self.asked("run", "a", "--", "/bin/sh", "-c", 'sleep 0.3; pgrep -lP $PPID; echo 完')
         self.assertEqual((n, code), (0, 0), e)
-        self.assertNotIn("Knokey", o)
+        self.assertNotIn("AI KeyBox", o)
         self.assertIn("完", o)
 
     def test_queue(self):
@@ -904,14 +906,14 @@ class Attack(Shop):
         self.assertTrue(self.api("agents")["expired"])
 
     def test_reveal_in_app(self):
-        """用户要看密码时在 Knokey 里打开卡片，不另外要登录密码，也不输出内容。"""
+        """用户要看密码时在 AI KeyBox 里打开卡片，不另外要登录密码，也不输出内容。"""
         self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我")
         self.api("set", id="a", values={"A_KEY": "dummy-a-1"})
         self.addCleanup(os.environ.pop, "KNOKEY_APP", None)
         os.environ["KNOKEY_APP"] = "1"
         n, (code, o, e) = self.asked("reveal", "a")
         self.assertEqual((n, code), (0, 0), e)
-        self.assertIn("已在 Knokey 里打开", o)
+        self.assertIn("已在 AI KeyBox 里打开", o)
         self.assertNotIn("dummy", o + e)
 
     def test_level_once(self):

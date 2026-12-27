@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 画软件图标：swift draw_icon.swift，生成 icon.icns
 import AppKit
 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("knokey-\(getpid()).iconset")

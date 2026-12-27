@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 TGwind
+# SPDX-License-Identifier: MIT
 """新旧两套加密互相解。全部是假数据和临时钥匙。用法：python3 cli/test_cross.py <core/Age.swift 和 core/agetest.swift 编译出的程序>"""
 import base64,importlib.util,json,os,subprocess,sys,tempfile
 from pathlib import Path

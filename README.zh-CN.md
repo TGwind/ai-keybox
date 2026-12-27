@@ -1,6 +1,6 @@
 <div align="center">
 
-# Knokey 钥匙管家
+# AI KeyBox
 
 **让 AI Agent 能用你的服务器、数据库和 API 密钥，但看不到密钥。**
 
@@ -8,17 +8,17 @@
 
 [安装](#安装) · [怎么做到的](#怎么做到的) · [不能防什么](#能防什么不能防什么) · [English](README.md)
 
-![Knokey 桌面软件，图中是示例数据](docs/screenshot.png)
+![AI KeyBox 桌面软件，图中是示例数据](docs/screenshot.png)
 
 </div>
 
-名字由 knock（敲门）和 key（钥匙）拼成，读音同 “no key”：Agent 敲门，门开了，手里没有钥匙。
+给 AI 用的钥匙盒：门能打开，钥匙不交到它手里。
 
 ## 解决什么问题
 
 让 Agent 帮你管服务器、查数据库，它就得知道怎么连。于是密码被写进笔记、`.env`，或者直接发到聊天里，最后进了对话记录和 Git 历史。
 
-用了 Knokey，Agent 自己查、自己连，密码不进对话：
+用了 AI KeyBox，Agent 自己查、自己连，密码不进对话：
 
 ```console
 $ key find 生产                            # Agent 找到卡片
@@ -47,11 +47,11 @@ $ key run aliyun -- python3 check_cost.py  # 密钥只交给这一条命令，�
 需要 Apple 芯片的 Mac、macOS 15 以上和 Xcode。目前没有经过苹果公证的安装包，要自己编译：
 
 ```bash
-git clone https://github.com/TGwind/open-knokey.git ~/open-knokey
+git clone https://github.com/TGwind/ai-keybox.git ~/ai-keybox
 ```
 
 ```bash
-sh ~/open-knokey/app/build.sh /Applications && open /Applications/Knokey.app
+sh ~/ai-keybox/app/build.sh /Applications && open /Applications/AI-KeyBox.app
 ```
 
 软件会带你完成设置，并显示一次恢复钥匙，请存到这台电脑以外的地方。**恢复钥匙丢了，这台 Mac 又坏了，密钥就找不回来。**
@@ -59,7 +59,7 @@ sh ~/open-knokey/app/build.sh /Applications && open /Applications/Knokey.app
 想在自己的终端里用 `key`：
 
 ```bash
-mkdir -p ~/.local/bin && ln -s /Applications/Knokey.app/Contents/Helpers/key ~/.local/bin/key
+mkdir -p ~/.local/bin && ln -s /Applications/AI-KeyBox.app/Contents/Helpers/key ~/.local/bin/key
 ```
 
 ## 开始用
@@ -109,7 +109,7 @@ key ask prod-server SSH_PASSWORD
 
 这是个人项目的早期版本，没有做过第三方安全审计，目前只在一台 Mac mini（M4，macOS 27）上用过。重要的密钥请另外留一份备份。
 
-卡片和密文默认放在 `~/Knokey`，可以放进**私有** Git 仓库。卡片里有服务器地址和账号，不要公开。
+卡片和密文默认放在 `~/AI-KeyBox`，可以放进**私有** Git 仓库。卡片里有服务器地址和账号，不要公开。
 
 ## 开发
 
@@ -135,4 +135,6 @@ python3 cli/test_key.py
 
 ## 许可
 
-[MIT](LICENSE)
+代码和文档采用 [MIT](LICENSE) 许可，© 2026 TGwind。复制和修改时请保留版权声明。
+
+项目名称和图标不在 MIT 授权范围内，见 [TRADEMARKS.md](TRADEMARKS.md)。

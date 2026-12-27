@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 第一次打开时的设置流程。设置页在 Settings.swift。
 import SwiftUI
 import AppKit
@@ -58,7 +60,7 @@ struct SetupView: View {
     var hello: some View {
         VStack(spacing: 14) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 104, height: 104)
-            Text("Knokey").font(.largeTitle.bold())
+            Text("AI KeyBox").font(.largeTitle.bold())
             Text("让 AI 用上密钥，不用把密钥发给它").font(.title3).foregroundStyle(.secondary).padding(.bottom, 28)
             main("开始使用") { step = .key }
             Button("从旧 Mac 恢复") { step = .restore }.buttonStyle(.borderless).foregroundStyle(.tint)
@@ -77,7 +79,7 @@ struct SetupView: View {
     }
     var restore: some View {
         VStack(spacing: 14) {
-            head("arrow.clockwise", "从旧 Mac 恢复", store.other ? "找到了原来的数据。输入恢复钥匙，就能在这台 Mac 上使用。" : "先把旧 Mac 上的 Knokey 文件夹拷过来，再输入恢复钥匙。")
+            head("arrow.clockwise", "从旧 Mac 恢复", store.other ? "找到了原来的数据。输入恢复钥匙，就能在这台 Mac 上使用。" : "先把旧 Mac 上的 AI-KeyBox 文件夹拷过来，再输入恢复钥匙。")
             if !store.other {
                 Button(folder?.lastPathComponent ?? "选取文件夹…") {
                     let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false
@@ -93,7 +95,7 @@ struct SetupView: View {
     }
     var agents: some View {
         VStack(spacing: 0) {
-            head("sparkles", "连接 Agent", "打开后，它会先到 Knokey 查连接信息。")
+            head("sparkles", "连接 Agent", "打开后，它会先到 AI KeyBox 查连接信息。")
             Form { AgentSection() }.formStyle(.grouped).scrollDisabled(true).scrollContentBackground(.hidden).frame(height: 190)
             main("完成") { await store.reload(); store.setup = false }
         }

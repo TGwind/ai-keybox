@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 长期授权：钥匙和名单由单独的小程序 keeper/Knokey 保管，这里只负责跟它说话、改写密文。
 import Foundation
 import Security
@@ -29,7 +31,7 @@ enum Grant {
     // MARK: 和保管员说话。一次命令只启动它一次
     private static var pipes: (to: FileHandle, from: UnsafeMutablePointer<FILE>)?
     static func call(_ q: GrantAsk) throws -> GrantReply {
-        let broken = fail("软件不完整，请重新安装 Knokey。")
+        let broken = fail("软件不完整，请重新安装 AI KeyBox。")
         if pipes == nil {
             let p = Process(), i = Pipe(), o = Pipe()
             p.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("Knokey")
@@ -137,7 +139,7 @@ enum Pins {
         #if DEBUG
         if Fake.dir != nil { try writePrivate(Fake.dir! + "/../pins-" + a, d); return try writePrivate(file, a) }
         #endif
-        var q = query(a); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = "Knokey 加密名单"
+        var q = query(a); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = "AI KeyBox 加密名单"
         let st = Pins.add(q)
         guard st == errSecSuccess else { throw fail("登录钥匙串用不了（\(st)），没有生效。请打开「钥匙串访问」，确认「登录」钥匙串在并且已解锁，再试一次。") }
         try writePrivate(file, a)
@@ -153,7 +155,7 @@ enum Pins {
         if Grant.state.pins == now { try? save(); return }   // 软件更新后这里读不到，但授权时本人确认过同一份名单
         let n = strangers
         if confirmed && n == 0 { return try save() }
-        _ = try askOwner(n == 0 ? "确认 Knokey 的加密名单（软件更新后要确认一次）" : "加密名单里有 \(n) 把别处的钥匙，它们能解开新存的密钥。只有你在别的 Mac 上也用 Knokey 才正常。仍要继续")
+        _ = try askOwner(n == 0 ? "确认 AI KeyBox 的加密名单（软件更新后要确认一次）" : "加密名单里有 \(n) 把别处的钥匙，它们能解开新存的密钥。只有你在别的 Mac 上也用 AI KeyBox 才正常。仍要继续")
         try save()
     }
 }

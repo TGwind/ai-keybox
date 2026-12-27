@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 设置页：Agent、安全、数据、关于。
 import SwiftUI
 import AppKit
@@ -81,7 +83,7 @@ struct AgentPage: View {
             ForEach(store.agents) { a in
                 if a.found || a.granted {
                     Section(a.name) {
-                        if !a.added { Toggle("先来 Knokey 查连接信息", isOn: Binding(get: { a.on }, set: { on in Task { await store.setAgent(a.id, on) } })) }
+                        if !a.added { Toggle("先来 AI KeyBox 查连接信息", isOn: Binding(get: { a.on }, set: { on in Task { await store.setAgent(a.id, on) } })) }
                         Toggle("使用密钥不再询问", isOn: Binding(get: { a.granted }, set: { on in Task { await store.grant(a.id, on) } }))
                     }
                 }
@@ -114,7 +116,7 @@ struct SafetyPage: View {
                 Picker("解锁后显示", selection: Binding(get: { Store.unlockFor }, set: { store.setUnlockFor($0) })) {
                     Text("5 分钟").tag(300.0); Text("15 分钟").tag(900.0); Text("1 小时").tag(3600.0)
                 }
-                Toggle("打开 Knokey 时解锁", isOn: $atOpen).onChange(of: atOpen) { _, v in Prefs.unlockAtOpen = v }
+                Toggle("打开 AI KeyBox 时解锁", isOn: $atOpen).onChange(of: atOpen) { _, v in Prefs.unlockAtOpen = v }
             }
             Section { LabeledContent("拷贝的密钥", value: "\(Int(Store.clearAfter)) 秒后从剪贴板清除") }
         }
@@ -168,8 +170,9 @@ struct AboutPage: View {
                 HStack(spacing: 18) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Knokey").font(.title.bold())
+                        Text("AI KeyBox").font(.title.bold())
                         Text("版本 \(version)").foregroundStyle(.secondary).textSelection(.enabled)
+                        Text("© 2026 TGwind · MIT 许可").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if store.updated { Button("重新打开新版") { store.relaunch() }.buttonStyle(.borderedProminent) }
@@ -214,7 +217,7 @@ enum Backup {
     }
     static func copy(_ box: String, to folder: URL) throws -> URL {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let to = folder.appendingPathComponent("Knokey 备份 " + f.string(from: Date())), fm = FileManager.default
+        let to = folder.appendingPathComponent("AI KeyBox 备份 " + f.string(from: Date())), fm = FileManager.default
         try fm.createDirectory(at: to, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         for d in what { try fm.copyItem(atPath: box + "/" + d, toPath: to.path + "/" + d) }
         return to

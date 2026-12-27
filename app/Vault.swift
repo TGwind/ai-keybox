@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 解锁一次，之后在本软件内直接解开密文。解密本身在 core/Age.swift，私钥始终在安全芯片里。
 import Foundation
 import LocalAuthentication

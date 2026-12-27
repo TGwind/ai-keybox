@@ -1,4 +1,6 @@
-// Knokey 的桌面管理软件。不联网、不开端口，读写都走自带的 key 命令。
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
+// AI KeyBox 的桌面管理软件。不联网、不开端口，读写都走自带的 key 命令。
 import SwiftUI
 import AppKit
 import LocalAuthentication
@@ -50,7 +52,7 @@ enum Local {
     static var authenticate = Vault.authenticate   // 自检时换掉，不弹窗
     #else
     static let keys = home + "/.config/knokey"
-    static let first = home + "/Knokey"
+    static let first = FileManager.default.fileExists(atPath: home + "/Knokey/密文") ? home + "/Knokey" : home + "/AI-KeyBox"   // 改名前的数据留在原处
     static func authenticate() async throws -> LAContext { try await Vault.authenticate() }
     #endif
     static let program = Bundle.main.executablePath ?? ""
@@ -69,7 +71,7 @@ enum Local {
             let p = Process(), i = Pipe(), o = Pipe()
             p.executableURL = URL(fileURLWithPath: key); p.arguments = args
             p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
-            do { try p.run() } catch { throw Oops(text: "软件不完整，请重新安装 Knokey。") }
+            do { try p.run() } catch { throw Oops(text: "软件不完整，请重新安装 AI KeyBox。") }
             try? i.fileHandleForWriting.write(contentsOf: input)
             try? i.fileHandleForWriting.close()
             let d = o.fileHandleForReading.readDataToEndOfFile()
@@ -80,7 +82,7 @@ enum Local {
 
     static func api(_ op: String, _ body: [String: Any] = [:]) async throws -> Data {
         let d = try await run(["api", op], input: JSONSerialization.data(withJSONObject: body))
-        guard let f = try? JSONDecoder().decode(Flag.self, from: d) else { throw Oops(text: "没有正常返回，请退出 Knokey 再打开。") }
+        guard let f = try? JSONDecoder().decode(Flag.self, from: d) else { throw Oops(text: "没有正常返回，请退出 AI KeyBox 再打开。") }
         if let e = f.error { throw Oops(text: e) }
         return d
     }
@@ -260,7 +262,7 @@ enum Local {
     /// 写一个用完即删的脚本，交给用户默认的终端打开。
     static func script(_ id: String, folder: String = NSTemporaryDirectory()) throws -> URL {
         let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let u = URL(fileURLWithPath: folder).appendingPathComponent("Knokey-\(UUID().uuidString.prefix(8)).command")
+        let u = URL(fileURLWithPath: folder).appendingPathComponent("AI-KeyBox-\(UUID().uuidString.prefix(8)).command")
         let ok = FileManager.default.createFile(atPath: u.path, contents: Data("#!/bin/zsh\nrm -f -- \"$0\"\nclear\nexec \(q(Local.key)) connect \(q(id))\n".utf8), attributes: [.posixPermissions: 0o700])
         guard ok else { throw Oops(text: "打不开终端。") }
         return u
@@ -272,7 +274,7 @@ enum Local {
         guard !drafts.values.contains(where: \.dirty) else { message = "有没保存的修改，请先保存。"; return }
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
-        do { try p.run(); NSApp.terminate(nil) } catch { message = "请按 ⌘Q 退出，再打开 Knokey。" }
+        do { try p.run(); NSApp.terminate(nil) } catch { message = "请按 ⌘Q 退出，再打开 AI KeyBox。" }
     }
 
     static func copyPlain(_ v: String) { board.clearContents(); board.setString(v, forType: .string) }
@@ -456,7 +458,7 @@ struct StatusBar: View {
                 Text(s.text).lineLimit(1).foregroundStyle(s.warn ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 Spacer(minLength: 0)
             }.padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(store.updated ? "重新打开 Knokey" : "打开设置")
+        }.buttonStyle(.plain).help(store.updated ? "重新打开 AI KeyBox" : "打开设置")
     }
 }
 
@@ -780,7 +782,7 @@ struct LogView: View {
         f.dateFormat = "M月d日 EEE"; return f.string(from: d)
     }
     func name(_ ids: String) -> String {
-        ids.isEmpty ? "Knokey" : ids.split(separator: ",").map { i in store.cards.first { $0.id == i }?.名称 ?? String(i) }.joined(separator: "、")
+        ids.isEmpty ? "AI KeyBox" : ids.split(separator: ",").map { i in store.cards.first { $0.id == i }?.名称 ?? String(i) }.joined(separator: "、")
     }
     var body: some View {
         Panel(title: "使用记录", width: 640, height: 580) {
@@ -823,7 +825,7 @@ final class StayOpen: NSObject, NSApplicationDelegate {
     @NSApplicationDelegateAdaptor(StayOpen.self) var stay
     #endif
     var body: some Scene {
-        Window("Knokey", id: "main") {
+        Window("AI KeyBox", id: "main") {
             #if DEBUG
             Color.clear   // 自检自己开窗口；主窗口若也在读写同一份数据，结果会乱
             #else

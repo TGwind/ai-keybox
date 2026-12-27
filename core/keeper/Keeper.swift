@@ -1,6 +1,8 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 授权保管员：单独的小程序，保管长期授权的钥匙，核对是哪个 Agent 在调用，只替授权过的 Agent 解密。
 // 钥匙串只认写入它的那一份程序，内容变一个字节就不认。所以它编译一次就固定下来（keeper/Knokey），
-// 以后各版原样带上，更新 Knokey 不会让授权失效。非改不可时才重新编译，用户要重新授权一次。
+// 以后各版原样带上，更新 AI KeyBox 不会让授权失效。非改不可时才重新编译，用户要重新授权一次。
 // 用法：由 key 启动，标准输入输出一行一个 JSON。
 import Foundation
 import LocalAuthentication
@@ -86,7 +88,7 @@ struct Reply: Codable {
             return r.filter { $0.hasPrefix("age1se") } + r.filter { !$0.hasPrefix("age1se") }.sorted().dropFirst()
         }).count
         let names = list.map { known.contains($0) ? $0.name : "\($0.name)（\($0.identifier)，开发者 \($0.team)）" }.joined(separator: "、")
-        let context = try owner("让 \(names) 以后直接使用你的密钥，不再询问" + (odd > 0 ? "。注意：加密名单里有 \(odd) 把别处的钥匙，只有你在别的 Mac 上也用 Knokey 才正常" : ""))
+        let context = try owner("让 \(names) 以后直接使用你的密钥，不再询问" + (odd > 0 ? "。注意：加密名单里有 \(odd) 把别处的钥匙，只有你在别的 Mac 上也用 AI KeyBox 才正常" : ""))
         let me = Age.Identity.enclave(try Age.local(try String(contentsOfFile: keys + "/ask.txt", encoding: .utf8), context))
         let key = try had?.key ?? Age.newLocal(confirm: false)
         guard let pub = pubIn(key) else { throw Oops(text: "授权钥匙没有建好，没有生效。") }
@@ -210,7 +212,7 @@ struct Reply: Codable {
     }
     static func add(_ n: Note, _ d: Data) -> OSStatus {
         SecKeychainSetUserInteractionAllowed(false)
-        var q = query(n.account); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = "Knokey 授权"
+        var q = query(n.account); q[kSecValueData as String] = d; q[kSecAttrLabel as String] = "AI KeyBox 授权"
         return SecItemAdd(q as CFDictionary, nil)
     }
     static func forget(_ n: Note) {

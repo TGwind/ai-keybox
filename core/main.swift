@@ -1,10 +1,12 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // key 命令。没有显示密钥的命令，密钥只能代为使用。
 import AppKit
 import Darwin
 import Foundation
 
 let usage = """
-key：Knokey 的命令。给 AI Agent 用的密钥管理工具。
+key：AI KeyBox 的命令。给 AI Agent 用的密钥管理工具。
 
 说明写在卡片里，谁都能读；密钥单独加密，只能代为使用，没有显示密钥的命令。
 
@@ -17,7 +19,7 @@ key：Knokey 的命令。给 AI Agent 用的密钥管理工具。
   key new <卡片id> <类型> <名称> 新建卡片，类型：\(fieldsOf.map(\.k).joined(separator: " "))
   key scan <目录或文件…>         找明文密钥，只报位置和类型
   key import <计划.json> [--apply]   把旧笔记里的明文加密存好，比对一致后，笔记里换成引用
-  key init [目录]                第一次使用：生成本机钥匙，保存恢复钥匙。卡片和密文默认放 ~/Knokey
+  key init [目录]                第一次使用：生成本机钥匙，保存恢复钥匙。卡片和密文默认放 ~/AI-KeyBox
   key restore [目录]             换电脑时用恢复钥匙重新启用
 
 给 AI：需要连接信息先 key find；缺密钥就 key ask，不要让用户把密钥发到聊天里。
@@ -180,7 +182,7 @@ func ask(_ a: [String]) throws -> Int32 {
     out("已存：\(names.joined(separator: "、"))（权限：\(lv)）"); return 0
 }
 
-/// 在 Knokey 里打开这张卡片：里面解锁过就直接显示，不用每次输登录密码。开着的是旧版、不认识这个请求时，改用弹窗。
+/// 在 AI KeyBox 里打开这张卡片：里面解锁过就直接显示，不用每次输登录密码。开着的是旧版、不认识这个请求时，改用弹窗。
 func openInApp(_ id: String) -> Bool {
     #if DEBUG
     if let d = Fake.dir { if Place.env["KNOKEY_APP"] != nil { Fake.note("opened", id); return true }; _ = d; return false }
@@ -197,12 +199,12 @@ func openInApp(_ id: String) -> Bool {
 func reveal(_ a: [String]) throws -> Int32 {
     guard let id = a.first, !id.hasPrefix("-") else { throw fail("用法：key reveal <卡片> [字段…]") }
     let c = try readCard(id), have = stored(c.id), names = a.count > 1 ? Array(a.dropFirst()) : c.secrets.filter { have[$0] != nil }
-    if try level(c) == "禁止" { throw fail("「\(c.name)」设为禁止，请用户自己在 Knokey 里看。") }
+    if try level(c) == "禁止" { throw fail("「\(c.name)」设为禁止，请用户自己在 AI KeyBox 里看。") }
     if names.isEmpty { throw fail("「\(c.name)」还没有存密钥。") }
     let miss = names.filter { !c.secrets.contains($0) || have[$0] == nil }
     if !miss.isEmpty { throw fail("「\(c.name)」没有存：\(miss.map(mask).joined(separator: "、"))") }
     let list = names.joined(separator: "、"), who = caller(), ring: Keyring
-    if openInApp(c.id) { log("弹窗显示", c.id, list); out("已在 Knokey 里打开「\(c.name)」给用户看。内容不在这里输出。"); return 0 }
+    if openInApp(c.id) { log("弹窗显示", c.id, list); out("已在 AI KeyBox 里打开「\(c.name)」给用户看。内容不在这里输出。"); return 0 }
     do { ring = Keyring(try askOwner("在屏幕上显示「\(c.name)」的 \(list)（\(who) 请求）")) } catch { log("被拒绝", c.id, "弹窗显示 " + list); throw error }
     log("弹窗显示", c.id, list)
     for n in names {
@@ -354,7 +356,7 @@ func importNotes(_ a: [String]) throws -> Int32 {
         try writePrivate(f, Data((new as String).utf8), mode: mode); try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: f)
         out("已改笔记：\(n.p)（\(mine.count) 处）")
     }
-    // 4. 看别处还有没有同样的明文。Knokey 直接放在用户目录下时，只搜笔记所在的文件夹
+    // 4. 看别处还有没有同样的明文。AI KeyBox 直接放在用户目录下时，只搜笔记所在的文件夹
     let long = jobs.filter { $0.value.utf8.count >= 8 }, short = jobs.count - long.count; var left: [String] = []
     let dirs = Set(notes.map { n -> String in let f = full(n.p), d = (f as NSString).deletingLastPathComponent; return d == Place.home ? f : d }).sorted()
     var seen = Set<String>()

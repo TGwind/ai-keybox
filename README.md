@@ -1,6 +1,6 @@
 <div align="center">
 
-# Knokey
+# AI KeyBox
 
 **Let AI agents use your servers, databases and API keys without ever reading the secrets.**
 
@@ -10,17 +10,17 @@ A local, open-source secrets manager for Claude Code, Codex and other coding age
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-black) ![Apple silicon](https://img.shields.io/badge/Apple-silicon-black)
 
-![Knokey desktop app, showing sample data](docs/screenshot.png)
+![AI KeyBox desktop app, showing sample data](docs/screenshot.png)
 
 </div>
 
-*Knock* + *key*, pronounced “no key”: the agent knocks, the door opens, and it never holds the key.
+A key box for your AI agents: they can get the door opened, but never hold the key.
 
 ## Why
 
 To look after your servers, an agent needs to know how to connect. So passwords end up in notes, in `.env` files or pasted into the chat, and from there in transcripts and Git history.
 
-With Knokey the agent finds what it needs and gets the job done, and the password stays out of the conversation:
+With AI KeyBox the agent finds what it needs and gets the job done, and the password stays out of the conversation:
 
 ```console
 $ key find production                      # the agent looks up the card
@@ -49,11 +49,11 @@ $ key run aliyun -- python3 check_cost.py  # the secret goes to this one command
 You need an Apple silicon Mac with macOS 15 or later, and Xcode. There is no notarized download yet, so you build it yourself:
 
 ```bash
-git clone https://github.com/TGwind/open-knokey.git ~/open-knokey
+git clone https://github.com/TGwind/ai-keybox.git ~/ai-keybox
 ```
 
 ```bash
-sh ~/open-knokey/app/build.sh /Applications && open /Applications/Knokey.app
+sh ~/ai-keybox/app/build.sh /Applications && open /Applications/AI-KeyBox.app
 ```
 
 The app walks you through setup and shows the recovery key once. Store it somewhere other than this Mac.
@@ -61,7 +61,7 @@ The app walks you through setup and shows the recovery key once. Store it somewh
 To use `key` in your own terminal:
 
 ```bash
-mkdir -p ~/.local/bin && ln -s /Applications/Knokey.app/Contents/Helpers/key ~/.local/bin/key
+mkdir -p ~/.local/bin && ln -s /Applications/AI-KeyBox.app/Contents/Helpers/key ~/.local/bin/key
 ```
 
 > The interface, command output and card field names are in Chinese for now. Help with an English version is very welcome.
@@ -101,7 +101,7 @@ Then open **Settings → Agent**, turn on the first switch for your agent, and a
 
 ## Security limits
 
-Knokey protects against secrets landing in chats, notes and Git, against someone copying your files, and against an agent using an “ask me” secret without your approval.
+AI KeyBox protects against secrets landing in chats, notes and Git, against someone copying your files, and against an agent using an “ask me” secret without your approval.
 
 It does **not** protect against:
 
@@ -133,8 +133,10 @@ python3 cli/test_key.py
 
 Issues and pull requests are welcome. **Never include real secrets, cards or usage logs.**
 
-If Knokey keeps a password out of your chat history, a ⭐ helps other people find it.
+If AI KeyBox keeps a password out of your chat history, a ⭐ helps other people find it.
 
 ## License
 
-[MIT](LICENSE)
+Code and documentation: [MIT](LICENSE), © 2026 TGwind. Keep the copyright notice in copies and forks.
+
+The project name and icon are not covered by the MIT license; see [TRADEMARKS.md](TRADEMARKS.md).

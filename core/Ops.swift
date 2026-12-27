@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 弹窗、使用记录、执行命令，以及桌面软件用的接口。
 import AppKit
 import CryptoKit
@@ -41,14 +43,14 @@ func dlgConfirm(_ text: String, forever: Bool = false) -> Ask {
     #if DEBUG
     if Fake.dir != nil { Fake.note("confirms", text); let a = try? readText(Fake.dir! + "/allow"); if forever, Place.env["KNOKEY_FOREVER"] != nil { return .forever }; return a == "yes" ? .yes : a == "no" ? .no : .nobody }
     #endif
-    guard let r = osa("activate\ndisplay dialog \(quote(text)) with title \"Knokey\" buttons {\"拒绝\", \"放行这一次\"\(forever ? ", \"以后不再问\"" : "")} cancel button \"拒绝\" with icon caution giving up after 300") else { return .no }
+    guard let r = osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" buttons {\"拒绝\", \"放行这一次\"\(forever ? ", \"以后不再问\"" : "")} cancel button \"拒绝\" with icon caution giving up after 300") else { return .no }
     return r.contains("gave up:true") ? .nobody : r.contains("以后不再问") ? .forever : r.contains("放行这一次") ? .yes : .no
 }
 func dlgSecret(_ text: String) -> String? {
     #if DEBUG
     if Fake.dir != nil { Fake.note("shown", text); return Fake.answer() }
     #endif
-    return osa("activate\nset r to display dialog \(quote(text)) with title \"Knokey\" default answer \"\" with hidden answer buttons {\"取消\", \"保存\"} default button \"保存\" cancel button \"取消\" giving up after 600\nif gave up of r then error number -128\nreturn text returned of r")
+    return osa("activate\nset r to display dialog \(quote(text)) with title \"AI KeyBox\" default answer \"\" with hidden answer buttons {\"取消\", \"保存\"} default button \"保存\" cancel button \"取消\" giving up after 600\nif gave up of r then error number -128\nreturn text returned of r")
 }
 func dlgFile(_ text: String) -> String? {
     #if DEBUG
@@ -65,7 +67,7 @@ func dlgShow(_ text: String, _ value: String) -> Bool {
         return true
     }
     #endif
-    return osa("activate\ndisplay dialog \(quote(text)) with title \"Knokey\" default answer \(quote(value)) buttons {\"取消\", \"我已存好\"} cancel button \"取消\"") != nil
+    return osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\"取消\", \"我已存好\"} cancel button \"取消\"") != nil
 }
 
 /// 把一个密钥显示给坐在电脑前的人。返回是否点了拷贝；内容绝不写到输出里。
@@ -73,7 +75,7 @@ func dlgReveal(_ title: String, _ value: String) -> Bool {
     #if DEBUG
     if Fake.dir != nil { Fake.note("revealed", title + "|" + value); return false }
     #endif
-    return osa("activate\nset r to display dialog \(quote(title)) with title \"Knokey\" default answer \(quote(value)) buttons {\"拷贝\", \"关闭\"} default button \"关闭\" giving up after 60\nreturn button returned of r") == "拷贝"
+    return osa("activate\nset r to display dialog \(quote(title)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\"拷贝\", \"关闭\"} default button \"关闭\" giving up after 60\nreturn button returned of r") == "拷贝"
 }
 /// 要本人输登录密码或按指纹，每次都要，和卡片权限、全部放行无关。
 func askOwner(_ why: String) throws -> LAContext {
@@ -100,7 +102,7 @@ func caller() -> String {
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { break }
         proc_pidpath(pid, &buf, 4096)
         let p = String(cString: buf).lowercased()
-        for (w, n) in [("knokey.app", "管理软件"), ("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor")] where p.contains(w) { return n }
+        for (w, n) in [("ai-keybox.app", "管理软件"), ("knokey.app", "管理软件"), ("claude", "Claude"), ("codex", "Codex"), ("cursor", "Cursor")] where p.contains(w) { return n }
         pid = pid_t(info.pbi_ppid)
         if pid <= 1 { break }
     }
@@ -174,7 +176,7 @@ func approve(_ cards: [Card], _ target: String, _ command: String, self own: Boo
     let forever = who != nil && Grant.state.granted != true && !asks.contains(where: \.must)
     let short = command.count <= 400 ? command : command.prefix(400) + "…\n（命令太长，共 \(command.count) 字，只显示前 400 字）"
     let names = cards.map(\.name).joined(separator: "、"), ids = cards.map(\.id).joined(separator: ",")
-    let more = system ? "\n\n放行后，系统还会要你输登录密码。" + (forever ? "\n选「以后不再问」只输这一次，\(who!.name) 以后直接使用，随时能在 Knokey 设置里关掉。" : "") : ""
+    let more = system ? "\n\n放行后，系统还会要你输登录密码。" + (forever ? "\n选「以后不再问」只输这一次，\(who!.name) 以后直接使用，随时能在 AI KeyBox 设置里关掉。" : "") : ""
     switch dlgConfirm("\(caller()) 想使用：\(names)\n目标：\(target)\n\n要执行：\n\(short)" + more, forever: forever) {
     case .yes: return nil
     case .forever:
@@ -402,7 +404,7 @@ func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
     case "enable": try enable(s("identity")); return [:]
     case "restore":
         if let d = q["box"] as? String {   // 先看清楚是不是，再把目录记下来
-            guard fm.fileExists(atPath: d + "/密文/providers.toml") else { throw fail("这个文件夹里没有 Knokey 的数据。请选原来那台 Mac 上的整个 Knokey 文件夹。") }
+            guard fm.fileExists(atPath: d + "/密文/providers.toml") else { throw fail("这个文件夹里没有 AI KeyBox 的数据。请选原来那台 Mac 上的整个 AI-KeyBox 文件夹。") }
             let old = Place.box; Place.box = d
             do { let n = try restore(s("identity")); try chooseBox(d); return ["count": n] } catch { Place.box = old; throw error }
         }

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // age 标准格式的加密和解密，只用系统自带的 CryptoKit。本机私钥始终在安全芯片里。
 // 格式：https://age-encryption.org/v1 ；本机钥匙与 age-plugin-se 相同（piv-p256）。
 import CryptoKit

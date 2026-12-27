@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 只用来和 fnox / age-plugin-se 互相验证
 import Foundation
 import LocalAuthentication

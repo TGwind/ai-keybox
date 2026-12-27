@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 TGwind
+// SPDX-License-Identifier: MIT
 // 只编进自检版：用假数据走一遍功能，再把各个界面存成图片。
 import SwiftUI
 import AppKit
