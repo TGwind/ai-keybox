@@ -101,7 +101,7 @@ func run(_ a: [String]) throws -> Int32 {
     let (ids, command) = split(a)
     guard !ids.isEmpty, !command.isEmpty else { throw fail(L("用法：key run <卡片…> -- <命令>")) }
     let cards = try expand(ids), text = shellQuote(command)
-    let pass = try approve(cards, L("这台电脑上的命令"), text)
+    let pass = try approve(cards, nil, text)
     let ring = Keyring(L("使用 ") + cards.map(\.name).joined(separator: comma)); ring.pass = pass; var env = childEnv(), values: [String: String] = [:]
     for c in cards.reversed() { for p in c.plain where !dangerous(p.k) { env[p.k] = p.v } }
     for c in cards.reversed() { values.merge(try ring.values(c)) { $1 } }
@@ -158,14 +158,16 @@ func connect(_ a: [String]) throws -> Int32 {
     default: throw fail(L("「\(c.name)」是\(kind.isEmpty ? L("未知类型") : D(kind))，不能直接连接。用 key show 看说明，或 key run 执行命令。"))
     }
     let what = joined.isEmpty ? L("打开交互会话") : joined
-    let pass = try approve([c], target, what, self: interactive), ring = Keyring(L("连接 \(c.name)（\(target)）")); ring.pass = pass
+    let pass = try approve([c], target, joined, self: interactive), ring = Keyring(L("连接 \(c.name)（\(target)）")); ring.pass = pass
     let all = use.isEmpty ? [:] : try ring.values(c); var values: [String: String] = [:]
     for (from, to) in use { values[to] = all[from] }
     let have2 = stored(c.id), mine = Set(use.keys.compactMap { have2[$0]?.value })
     for v in mine {   // 密码存的时候是给哪个地址的，变了就先问
         let row = have2.values.first { $0.value == v }!, old = try ring.open(row)[boundKey]
         if old == address(c) { continue }
-        guard case .yes = dlgConfirm(L("「\(c.name)」的地址和存密码时不一样。\n\n原来：\(old.map(shown) ?? L("没有记录"))\n现在：\(shown(address(c)))\n\n是你改的才放行，否则密码会发给别人。")) else { log("被拒绝", c.id, L("地址变了")); throw fail(L("卡片的地址和存密码时不一样，用户没有确认，没有连接。")) }
+        var r = Request(title: L("「\(c.name)」的地址和存密码时不一样"), text: L("是你改的才放行，否则密码会发给别人。"), pairs: [[L("原来"), old.map(shown) ?? L("没有记录")], [L("现在"), visible(shown(address(c)))]])
+        r.yes = L("是我改的，放行"); r.careful = true
+        guard try dialog(r).reply == .yes else { log("被拒绝", c.id, L("地址变了")); throw fail(L("卡片的地址和存密码时不一样，用户没有确认，没有连接。")) }
         let s = try sealChecked(row.level, ring.open(row).merging(bound(c)) { $1 }, strict: strict(c)); var rows = stored(c.id)
         for (n, r) in rows where r.value == v { rows[n]!.value = s }
         try writeStore(c.id, rows); log("改地址", c.id, address(c))
@@ -195,14 +197,13 @@ func ask(_ a: [String]) throws -> Int32 {
     let exist = names.filter { have[$0] != nil && !replace }
     if !exist.isEmpty { throw fail(L("已经存过：\(exist.joined(separator: comma))。要换新值请加 --replace。")) }
     if names.isEmpty { out(L("「\(c.name)」的密钥都已存好。")); return 0 }
-    var new: [String: String] = [:]
-    for (i, n) in names.enumerated() {
-        let text = L("\(D(caller())) 请你填写「\(c.name)」的 \(n)（\(i + 1)/\(names.count)）\n") + (why.isEmpty ? "" : L("对方说的用途：\(why)\n")) + L("\n填完会加密保存，AI 看不到内容。") + (have[n] == nil ? "" : L("\n\n这会覆盖原来的值。"))
-        guard let v = flags.contains("--file") || n == "SSH_PRIVATE_KEY" ? dlgFile(text) : dlgSecret(text), !v.trimmed.isEmpty else {
-            log("没有填", c.id, n); throw fail(L("用户没有填 \(n)，什么都没有保存。"))
-        }
-        new[n] = v.trimmed.contains("\n") ? v : v.trimmed
-    }
+    // 缺几个就在一个窗口里填完，不一个一个弹
+    var r = Request(title: L("\(asker())请你填写密钥"), verified: Grant.state.caller != nil, icon: callerIcon(), text: why.isEmpty ? "" : L("对方说的用途：\(visible(why))"), cards: [item(c)])
+    r.inputs = names.map { Request.Input(name: $0, file: flags.contains("--file") || $0 == "SSH_PRIVATE_KEY", replace: have[$0] != nil) }
+    r.note = L("加密保存在这台 Mac，AI 看不到内容"); r.yes = L("存储"); r.no = L("取消"); r.limit = 600
+    let got = try dialog(r)
+    guard got.reply == .yes else { log("没有填", c.id, names.joined(separator: ",")); throw fail(L("用户没有填 \(names.joined(separator: comma))，什么都没有保存。")) }
+    let new = got.values.mapValues { $0.trimmed.contains("\n") ? $0 : $0.trimmed }
     try saveSecrets(c, new); log("ask", c.id, L("已存 ") + names.joined(separator: comma))
     out(L("已存：\(names.joined(separator: comma))（权限：\(english ? toEnglish("权限", lv).v : lv)）")); return 0
 }
@@ -232,15 +233,9 @@ func reveal(_ a: [String]) throws -> Int32 {
     if openInApp(c.id) { log("弹窗显示", c.id, list); out(L("已在 AI KeyBox 里打开「\(c.name)」给用户看。内容不在这里输出。")); return 0 }
     do { ring = Keyring(try askOwner(L("在屏幕上显示「\(c.name)」的 \(list)（\(who) 请求）"))) } catch { log("被拒绝", c.id, L("弹窗显示 ") + list); throw error }
     log("弹窗显示", c.id, list)
-    for n in names {
-        guard let v = try ring.open(have[n]!)[n] else { throw fail(L("\(n) 解不开，请重新填一次。")) }
-        guard dlgReveal("\(c.name)\n\(n)", v) else { continue }
-        let b = NSPasteboard.general, hide = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-        b.declareTypes([.string, hide], owner: nil); b.setString(v, forType: .string); b.setString("", forType: hide)
-        let mark = b.changeCount
-        Thread.sleep(forTimeInterval: 30)   // 30 秒后清掉，用户后来拷贝的不动
-        if b.changeCount == mark { b.clearContents() }
-    }
+    var r = Request(title: L("\(asker())请你查看密钥"), verified: Grant.state.caller != nil, icon: callerIcon(), cards: [item(c)], note: L("拷贝后 30 秒从剪贴板清除"), no: L("关闭"), limit: 60)
+    r.shown = try names.map { n in guard let v = try ring.open(have[n]!)[n] else { throw fail(L("\(n) 解不开，请重新填一次。")) }; return [n, v] }
+    _ = try dialog(r); Clip.clear()
     out(L("已在用户屏幕上显示：\(list)。内容不在这里输出。")); return 0
 }
 
@@ -346,7 +341,7 @@ func importNotes(_ a: [String]) throws -> Int32 {
     for id in Set(jobs.filter { $0.it.比对 == true }.map(\.card)).sorted() {
         let c = try readCard(id), have = stored(id)
         if have.values.contains(where: { $0.level == "ask" }) {
-            guard case .yes = dlgConfirm(L("要核对旧笔记里的密钥和「\(c.name)」已存的是不是同一把。\n\n放行后，系统会要你输登录密码。核对结果只显示一样或不一样。")) else { throw fail(L("没有放行，已停止。笔记没有改动。")) }
+            guard try dialog(Request(title: L("核对旧笔记里的密钥？"), text: L("看它和已存的是不是同一把，结果只显示一样或不一样。"), cards: [item(c)], note: L("放行后，系统会再要登录密码"), yes: L("放行这一次"))).reply == .yes else { throw fail(L("没有放行，已停止。笔记没有改动。")) }
         }
         old[id] = [:]; for (n, r) in have { old[id]![n] = try ring.open(r)[n] }
         log("核对", id, L("和旧笔记比对"))
@@ -405,19 +400,30 @@ func importNotes(_ a: [String]) throws -> Int32 {
 }
 
 // MARK: 启用
+/// 让用户粘贴恢复钥匙。没填就是空的。
+func typed(_ title: String, _ text: String) throws -> String {
+    try dialog(Request(title: title, text: text, inputs: [Request.Input(name: "RECOVERY", title: L("恢复钥匙"))], yes: L("继续"), no: L("取消"), limit: 600)).values["RECOVERY"]?.filter { !$0.isWhitespace }.uppercased() ?? ""
+}
 func start(_ a: [String]) throws -> Int32 {
     if !recipients("ask").isEmpty { out(L("已经初始化过，目录是 \(Place.box)。换电脑请用 key restore。")); return 0 }
     try chooseBox(a.first)
     if !recipients("ask").isEmpty { throw fail(L("这个目录里已经有密文，请用 key restore。")) }
     let id = Age.newRecovery()
-    guard dlgShow(L("这是恢复钥匙。这台 Mac 坏了，只能靠它找回全部密钥。\n\n请全选复制，存进「密码」App，或者抄在纸上。它不会保存在这台电脑的文件里，也不会再显示第二次。\n\n不要发到聊天里。"), id) else { throw fail(L("已取消，什么都没有保存。")) }
-    guard dlgSecret(L("为了确认真的存好了，请从你存的地方把恢复钥匙复制回来，粘贴在这里。"))?.trimmed.uppercased() == id else { throw fail(L("粘贴的内容和恢复钥匙不一致，没有启用。请重新运行 key init，会换一把新的。")) }
+    #if DEBUG
+    if let d = Fake.dir {
+        try id.write(toFile: d + "/recovery", atomically: true, encoding: .utf8); let u = URL(fileURLWithPath: d + "/answers")
+        if (try? JSONDecoder().decode([String?].self, from: Data(contentsOf: u)))?.isEmpty != false { try JSONEncoder().encode([id]).write(to: u) }
+    }
+    #endif
+    let save = Request(title: L("存好恢复钥匙"), text: L("这台 Mac 坏了，只能靠它找回密钥。\n请存进「密码」App，不要发给任何人。"), shown: [["", id]], note: L("只显示这一次，这台电脑上不留"), yes: L("我已存好"), no: L("取消"), limit: 1800)
+    guard try dialog(save).reply == .yes else { throw fail(L("已取消，什么都没有保存。")) }
+    guard try typed(L("核对恢复钥匙"), L("从你存的地方拷贝，粘贴到这里，确认真的存好了。")) == id else { throw fail(L("粘贴的内容和恢复钥匙不一致，没有启用。请重新运行 key init，会换一把新的。")) }
     try enable(id); out(L("初始化完成，恢复钥匙已演练通过。下一步：key ask <卡片>")); return 0
 }
 func restoreHere(_ a: [String]) throws -> Int32 {
     try chooseBox(a.first)
     if recipients("ask").isEmpty { throw fail(L("\(Place.box) 里没有密文。先把原来的整个目录拷过来，或者用 key init 从头开始。")) }
-    let n = try restore((dlgSecret(L("粘贴恢复钥匙（AGE-SECRET-KEY- 开头）。")) ?? "").trimmed)
+    let n = try restore(try typed(L("用恢复钥匙启用这台 Mac"), L("AGE-SECRET-KEY- 开头的那一串。")))
     out(L("已在这台电脑启用，\(n) 张卡片的密钥可以使用。")); return 0
 }
 func apiCommand(_ a: [String]) -> Int32 {

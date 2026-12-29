@@ -62,7 +62,7 @@ class English(Api):
         self.assertEqual((one["fields"]["type"], one["fields"]["owner"], sorted(one)), ("webhook", "personal", ["fields", "notes"]))
         self.assertIn("stored, not readable", self.ok("show", "t-webhook"))
         self.assertIn("[masked]", self.ok("run", "t-webhook", "--", "sh", "-c", 'echo "$WEBHOOK_URL"'))
-        self.assertIn("wants to use: Test webhook", self.asked())
+        self.assertIn("wants to use a secret\nTest webhook", self.asked())
         self.allow = False
         self.assertIn("denied", self.ok("run", "t-webhook", "--", "true", code=2))
         self.allow = None

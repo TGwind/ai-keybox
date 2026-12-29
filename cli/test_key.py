@@ -975,5 +975,43 @@ class Attack(Shop):
         self.assertNotIn("先备份", self.key("find", "云账号")[1])
 
 
+@unittest.skipUnless(BIN, "只有编译出来的程序有这个窗口")
+class Window(Case):
+    def test_window(self):
+        """真的弹出请求窗口（在屏幕外面），用按键操作。"""
+        self.init()
+        self.card("a", "名称: 甲\n类型: 云账号\n权限: 问我\nA_KEY: secret")
+        self.card("b", "名称: 乙\n类型: 云账号\n权限: 问我\nB_KEY: secret")
+        self.addCleanup(os.environ.pop, "KNOKEY_PRESS", None)
+
+        def press(how, *args):
+            os.environ["KNOKEY_PRESS"] = how
+            self.confirms.clear()
+            r = self.key(*args)
+            f = self.root / "fake/panel"
+            return r, json.loads(f.read_text()) if f.exists() else []
+        (code, o, e), seen = press("打字 回车", "ask", "a")   # 填密钥时回车就是存储
+        self.assertEqual(code, 0, e)
+        self.assertEqual(seen, ["整个在屏幕里：true", "刚弹出就点：不算", "能打字：true", "在最前：true", "关掉后消失：true"])
+        (code, o, e), seen = press("粘贴 回车", "ask", "b")
+        self.assertEqual((code, seen[-2]), (0, "单行也能粘贴：true"), e)
+        cmd = ["--", "/bin/sh", "-c"]
+        (code, o, e), _ = press("放行", "run", "a", *cmd, "[ \"$A_KEY\" = 'a\"--b' ] && echo 一字不差")
+        self.assertEqual((code, o.strip()), (0, "一字不差"), e)
+        (code, o, e), _ = press("放行", "run", "b", *cmd, '[ "$(printf %s "$B_KEY" | wc -l)" -eq 2 ] && echo 两行')
+        self.assertEqual((code, o.strip()), (0, "两行"), e)
+        (code, o, e), seen = press("回车", "run", "a", "--", "echo", "不该执行")   # 正在打字时弹出来，回车不能放行
+        self.assertEqual((code, o, seen[-2]), (2, "", "还开着"), e)
+        (code, o, e), seen = press("取消", "run", "a", "--", "echo", "不该执行")
+        self.assertEqual((code, o, "还开着" in seen), (2, "", False), e)
+        self.assertIn("拒绝", e)
+        (code, o, e), _ = press("等", "run", "a", "--", "echo", "不该执行")
+        self.assertEqual((code, o), (2, ""))
+        self.assertIn("没人点", e)
+        long = "x" * 900 + "结尾"
+        press("取消", "run", "a", "--", "echo", long)
+        self.assertIn(long, self.confirms[0])   # 命令再长也能看全
+
+
 if __name__ == "__main__":
     unittest.main()

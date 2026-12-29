@@ -5,12 +5,12 @@ import re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ["core/" + n for n in "main Ops Box Extras Grant Age keeper/Keeper".split()] + ["app/" + n for n in "Knokey Setup Settings Vault".split()]
+FILES = ["core/" + n for n in "main Dialog Ops Box Extras Grant Age keeper/Keeper".split()] + ["app/" + n for n in "Knokey Setup Settings Vault".split()]
 CJK = re.compile("[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
 # 内部固定用中文的词，和不是界面文字的几处
 INNER = set("""名称 类型 环境 归属 权限 引擎 数据库 引用 私钥文件 控制台 网址 账号 核验 服务器 机器配置 环境配置 云账号 网页账号 自动 问我 必问 禁止 个人 公司
 时间 谁 动作 卡片 详情 地址 缺密钥 文本 密文 终端 管理软件 密码 安全 数据 通用 使用记录.log 被拒绝 没人点 没有填 弹窗显示 改地址 核对 导入 长期授权 取消授权 恢复询问
-改卡片 新建 填密钥 删密钥 改权限 本人解锁 本人查看 本人复制 笔记 变量 小节 字段 正则 改成 否则 比对 纯文本 说明 中文 新的一行\\n ,，、 /Knokey/密文""".split())
+改卡片 新建 填密钥 删密钥 改权限 本人解锁 本人查看 本人复制 笔记 变量 小节 字段 正则 改成 否则 比对 纯文本 说明 中文 生产 可连接 新的一行\\n ,，、 /Knokey/密文""".split())
 INNER_IN = ("host: \\nport: 22", "型号: \\n系统: ", "引用: ", "引擎: postgres", "控制台: ", "网址: \\n账号: ", "<!-- AI KeyBox ", "(?i)do[opr]")
 
 

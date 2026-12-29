@@ -14,7 +14,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         guard let dir = ProcessInfo.processInfo.environment["KNOKEY_SNAP"], Local.env["KNOKEY_BOX"] != nil, Local.env["KNOKEY_KEYS"] != nil, Local.env["KNOKEY_FAKE"] != nil else {
             print("自检版只能配假数据运行"); exit(1)
         }
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.accessory); Typing.exact()
         for w in NSApp.windows { w.setFrameOrigin(NSPoint(x: -20000, y: 0)) }
         Task { @MainActor in
             await first(); await features()
@@ -123,6 +123,10 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         Store.copy("dummy"); Store.board.clearContents(); Store.board.setString("用户后来复制的", forType: .string)
         try? await Task.sleep(for: .seconds(1.5))
         check(Store.board.string(forType: .string) == "用户后来复制的", "不清掉用户后来复制的内容")
+        let no1 = await s.tried("new", ["id": "demo-db", "type": "数据库", "name": "重复"]), no2 = await s.tried("set", ["id": "demo-server", "values": ["bad name": "x"]])
+        check(no1 != nil && no2 != nil && s.message == nil, "编号重复、名称不对，原因留在小窗口里，不关窗口"); await s.open("demo-web")
+        check(s.cards.filter(\.可连接).map(\.id).sorted() == ["demo-db", "demo-server"], "列表知道哪些能直接连接")
+        await exact()
         await s.change("set", ["id": "demo-web", "values": ["WEB_PASSWORD": "dummy-web-6"]])
         check(s.plain["WEB_PASSWORD"] == "dummy-web-6", "更换后直接显示新值")
         await s.change("set", ["id": "demo-web", "values": ["SSH_PRIVATE_KEY": "l1\nl2\n", "BIG": String(repeating: "长", count: 60000)]])
@@ -169,7 +173,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
 
         await s.open("demo-server"); let srv = s.card!
         check(srv.canConnect && srv.line == "root@192.0.2.10" && s.command(srv) == "~/.local/bin/key connect demo-server", "服务器给连接命令")
-        await s.copyCommand(srv); check(Store.board.string(forType: .string) == "~/.local/bin/key connect demo-server" && fm.fileExists(atPath: Local.env["KNOKEY_HOME"]! + "/.local/bin/key"), "拷贝的命令能直接用")
+        await s.copyCommand(srv.id, connect: srv.canConnect); check(Store.board.string(forType: .string) == "~/.local/bin/key connect demo-server" && fm.fileExists(atPath: Local.env["KNOKEY_HOME"]! + "/.local/bin/key"), "拷贝的命令能直接用")
         let sh = try! Store.script("a'b", folder: root), text0 = try! String(contentsOf: sh, encoding: .utf8)
         check(text0.contains(#"connect 'a'\''b'"#) && fm.isExecutableFile(atPath: sh.path), "打开终端的脚本不会被特殊字符带偏"); try? fm.removeItem(at: sh)
         await s.open("demo-cloud"); check(!s.card!.canConnect && s.command(s.card!) == "~/.local/bin/key run demo-cloud -- ", "云账号给执行命令")
@@ -221,6 +225,20 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         s.toast = nil
     }
 
+    /// 手打的密码要一字不差：引号、破折号、文字替换、拼写更正都不能动它。
+    @MainActor func exact() async {
+        struct V: View { @State var a = ""; @State var b = ""; var body: some View { VStack { TextEditor(text: $a); TextField("", text: $b) }.frame(width: 300, height: 120) } }
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        let w = Dialog.Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.contentViewController = NSHostingController(rootView: V()); w.setFrameOrigin(NSPoint(x: -20000, y: 0)); w.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .seconds(0.4))
+        let views = all(w.contentView!), many = views.compactMap { $0 as? NSTextView }.first, one = views.compactMap { $0 as? NSTextField }.first { $0.isEditable }
+        w.makeFirstResponder(many); many?.insertText("a", replacementRange: NSRange(location: 0, length: 0)); let x = many
+        func clean(_ t: NSTextView?) -> Bool { t.map { !$0.isAutomaticQuoteSubstitutionEnabled && !$0.isAutomaticDashSubstitutionEnabled && !$0.isAutomaticTextReplacementEnabled && !$0.isAutomaticSpellingCorrectionEnabled } ?? false }
+        let first = clean(x); w.makeFirstResponder(one); let y = one?.currentEditor() as? NSTextView; y?.insertText("a", replacementRange: NSRange(location: 0, length: 0))
+        check(first && clean(y), "输入框不会自动改动密码"); w.orderOut(nil)
+    }
+
     @MainActor func snap(_ w: NSWindow, _ path: String) {
         // 有录屏权限时截真实画面（只截自己的窗口）；没有就让窗口自己画一张，侧栏可能画不出来
         if CGPreflightScreenCaptureAccess() {
@@ -261,7 +279,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         let s = Store.shared
         await s.open("demo-server")
         func shot<V: View>(_ name: String, _ size: NSSize?, dark: Bool = false, _ v: V) async {
-            let c = NSHostingController(rootView: v.environmentObject(s))
+            let c = NSHostingController(rootView: v.environmentObject(s).environment(\.controlActiveState, .key))   // 按正在使用时的样子画
             c.sceneBridgingOptions = .all
             let w = NSWindow(contentViewController: c)
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -269,7 +287,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             if let size { w.setContentSize(size) }
             w.setFrameOrigin(NSPoint(x: -20000, y: 0)); w.orderBack(nil)
-            try? await Task.sleep(for: .seconds(1.2))
+            try? await Task.sleep(for: .seconds(size == nil ? 0.35 : 0.6))
             snap(w, "\(dir)/\(name).png")
             w.orderOut(nil)
         }
@@ -287,8 +305,12 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         s.editing = []
         await shot("添加密钥", nil, FillView(card: s.card!, fixedName: nil, name: "API_KEY", value: "dummy"))
         await shot("更换密钥-深色", nil, dark: true, FillView(card: s.card!, fixedName: "SSH_PASSWORD", value: "l1\nl2"))
+        await shot("添加密钥-出错", nil, FillView(card: s.card!, fixedName: nil, name: "HOST", problem: L("\("HOST") 已经是普通字段，请先删掉那个字段。")))
         await shot("新建卡片", nil, NewCardView(done: { _ in }, name: L("测试服务器") + " 2", id: NewCardView.slug(L("测试服务器") + " 2")))
-        await shot("使用记录", nil, LogView(only: nil))
+        await shot("使用记录", nil, LogView(only: nil)); await shot("使用记录-没放行", nil, LogView(only: nil, show: .denied))
+        let none = Local.keys + "/box"; try? (Local.box + "-空").write(toFile: none, atomically: true, encoding: .utf8)   // 指到一个空文件夹
+        await s.reload(); await shot("空的", NSSize(width: 1180, height: 780), MainView()); try? FileManager.default.removeItem(atPath: none); await s.reload(); s.setup = false; s.message = nil
+        await dialogs { n, size, dark, v in await shot(n, size, dark: dark, v) }
         await s.loadAgents(); let win = NSSize(width: 860, height: 600)
         await shot("设置1-欢迎", win, SetupView())
         await shot("设置2-恢复钥匙", win, SetupView(step: .key, identity: "AGE-SECRET-KEY-1" + String(repeating: "EXAMPLE", count: 8) + "XY"))
@@ -304,4 +326,23 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         s.goTo = "demo-db"; let jumper = MainView(); await shot("跳转", NSSize(width: 1180, height: 780), jumper); check(s.goTo == nil && s.card?.id == "demo-db", "界面翻到指定卡片")
         await shot("使用记录-深色", nil, dark: true, LogView(only: "demo-web"))
     }
+
+    /// 请求窗口的几种样子。
+    @MainActor func dialogs(_ shot: (String, NSSize?, Bool, RequestView) async -> Void) async {
+        let claude = asks("Claude Code"), server = Request.Item(name: (english ? "Example web server" : "示例服务器"), type: "服务器", sub: "root@192.0.2.10:22", env: "生产"), cloud = Request.Item(name: (english ? "Example cloud account" : "示例云账号"), type: "云账号", sub: D("云账号"))
+        var a = Request(title: L("\(claude)想连接"), verified: true, cards: [server], caption: L("连上后执行"), command: "df -h && systemctl status nginx --no-pager | head -20", note: L("放行后，系统会再要登录密码"), yes: L("放行这一次"))
+        a.always = L("以后不再问 \("Claude Code")"); a.alwaysNote = L("只输这一次密码，随时能在设置里关掉")
+        var b = Request(title: L("\(asks(D("终端")))想使用密钥"), cards: [cloud, server], caption: L("在这台 Mac 上执行"), command: (1...30).map { "echo \($0)\u{202E}" }.joined(separator: "\n"), yes: L("放行这一次"))
+        b.cards[0].must = true; check(visible(b.command).contains("⟨U+202E⟩") && b.said.contains("echo 30") && RequestView.rows(b.command) == 30 && RequestView.rows(a.command) == 2, "请求窗口把看不见的字符写出来，长命令不截断")
+        var c = Request(title: L("\(claude)请你填写密钥"), verified: true, text: L("对方说的用途：\(english ? "sync DNS records" : "同步域名解析")"), cards: [cloud], note: L("加密保存在这台 Mac，AI 看不到内容"), yes: L("存储"), no: L("取消"))
+        c.inputs = [.init(name: "ACCESS_KEY_ID"), .init(name: "ACCESS_KEY_SECRET", replace: true), .init(name: "SSH_PRIVATE_KEY", file: true)]
+        var d = Request(title: L("「\((english ? "Example web server" : "示例服务器"))」的地址和存密码时不一样"), text: L("是你改的才放行，否则密码会发给别人。"), pairs: [[L("原来"), "root@192.0.2.10:22"], [L("现在"), "root@203.0.113.66:22"]], yes: L("是我改的，放行")); d.careful = true
+        var e = Request(title: L("\(claude)请你查看密钥"), verified: true, cards: [cloud], note: L("拷贝后 30 秒从剪贴板清除"), no: L("关闭"), limit: 60); e.shown = [["ACCESS_KEY_ID", "dummy-id-3"], ["ACCESS_KEY_SECRET", "dummy-secret-4"]]
+        let f = Request(title: L("把「\((english ? "Example cloud account" : "示例云账号"))」改成\(D("自动"))？"), text: L("以后 AI 直接使用，不再问你"), yes: L("改成\(D("自动"))"), no: L("取消"))
+        for (n, r, dark) in [("连接", a, false), ("连接-深色", a, true), ("长命令", b, true), ("填写", c, false), ("地址变了", d, false), ("查看", e, false), ("改权限", f, false)] {
+            let x = Session(r); if n == "填写" { x.values = ["ACCESS_KEY_ID": "dummy", "SSH_PRIVATE_KEY": "l1\nl2\nl3"] }
+            await shot("请求-" + n, nil, dark, RequestView(s: x))
+        }
+    }
+    func asks(_ n: String) -> String { !english && n.last?.isASCII == true ? n + " " : n }
 }

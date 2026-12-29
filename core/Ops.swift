@@ -7,22 +7,7 @@ import Darwin
 import Foundation
 import LocalAuthentication
 
-// MARK: 弹窗
-enum Ask {
-    case yes, forever, no, nobody
-}
-func quote(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n") + "\"" }
-func osa(_ script: String) -> String? {
-    let p = Process(), i = Pipe(), o = Pipe()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-"]
-    p.standardInput = i; p.standardOutput = o; p.standardError = FileHandle.nullDevice
-    guard (try? p.run()) != nil else { return nil }
-    i.fileHandleForWriting.write(Data(script.utf8)); try? i.fileHandleForWriting.close()
-    let d = o.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
-    guard p.terminationStatus == 0 else { return nil }
-    let s = String(decoding: d, as: UTF8.self)
-    return s.hasSuffix("\n") ? String(s.dropLast()) : s
-}
+// MARK: 弹窗，样子在 Dialog.swift
 #if DEBUG
 /// 自检：不弹窗，答案从文件里取，问过的话记到文件里。
 enum Fake {
@@ -36,56 +21,68 @@ enum Fake {
         guard var a = try? JSONDecoder().decode([String?].self, from: Data(contentsOf: u)), !a.isEmpty else { return nil }
         let x = a.removeFirst(); try! JSONEncoder().encode(a).write(to: u); return x
     }
+    static func reply(_ r: Request) -> (reply: Reply, values: [String: String]) {
+        if !r.inputs.isEmpty {
+            note("shown", r.said); var v: [String: String] = [:]
+            for i in r.inputs { guard let a = answer(), !a.trimmed.isEmpty else { return (.no, [:]) }; v[i.name] = a }
+            return (.yes, v)
+        }
+        if !r.shown.isEmpty { for x in r.shown { note("revealed", "\(r.cards.first?.name ?? "")\n\(x[0])|\(x[1])") }; return (.yes, [:]) }
+        note("confirms", r.said); let a = try? readText(dir! + "/allow")
+        if !r.always.isEmpty, Place.env["KNOKEY_FOREVER"] != nil { return (.forever, [:]) }
+        return (a == "yes" ? .yes : a == "no" ? .no : .nobody, [:])
+    }
 }
 #endif
-/// forever：给认得出签名的 Agent 多一个「以后不再问」。
-func dlgConfirm(_ text: String, forever: Bool = false) -> Ask {
+/// 弹一个请求窗口，等用户点。同一时间只弹一个，后来的排队。
+func dialog(_ r: Request) throws -> (reply: Reply, values: [String: String]) {
     #if DEBUG
-    if Fake.dir != nil { Fake.note("confirms", text); let a = try? readText(Fake.dir! + "/allow"); if forever, Place.env["KNOKEY_FOREVER"] != nil { return .forever }; return a == "yes" ? .yes : a == "no" ? .no : .nobody }
+    if let how = Place.env["KNOKEY_PRESS"] { return try MainActor.assumeIsolated { try Press.run(r, how) } }
+    if Fake.dir != nil { return Fake.reply(r) }
     #endif
-    let no = L("拒绝"), once = L("放行这一次"), always = L("以后不再问")
-    guard let r = osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" buttons {\(([no, once] + (forever ? [always] : [])).map(quote).joined(separator: ", "))} cancel button \(quote(no)) with icon caution giving up after 300") else { return .no }
-    return r.contains("gave up:true") ? .nobody : r.contains(always) ? .forever : r.contains(once) ? .yes : .no
+    let turn = Turn(); defer { turn.done() }
+    return try MainActor.assumeIsolated { try Dialog.run(r, copy: Clip.put) }
 }
-func dlgSecret(_ text: String) -> String? {
-    #if DEBUG
-    if Fake.dir != nil { Fake.note("shown", text); return Fake.answer() }
-    #endif
-    let no = quote(L("取消")), ok = quote(L("保存"))
-    return osa("activate\nset r to display dialog \(quote(text)) with title \"AI KeyBox\" default answer \"\" with hidden answer buttons {\(no), \(ok)} default button \(ok) cancel button \(no) giving up after 600\nif gave up of r then error number -128\nreturn text returned of r")
-}
-func dlgFile(_ text: String) -> String? {
-    #if DEBUG
-    if Fake.dir != nil { return dlgSecret(text) }
-    #endif
-    return osa("activate\nreturn POSIX path of (choose file with prompt \(quote(text)))").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
-}
-func dlgShow(_ text: String, _ value: String) -> Bool {
-    #if DEBUG
-    if let d = Fake.dir {
-        try! value.write(toFile: d + "/recovery", atomically: true, encoding: .utf8)
-        let u = URL(fileURLWithPath: d + "/answers")
-        if (try? JSONDecoder().decode([String?].self, from: Data(contentsOf: u)))?.isEmpty != false { try! JSONEncoder().encode([value]).write(to: u) }
-        return true
+/// 从窗口里拷贝的密钥：告诉剪贴板工具别记，30 秒后清掉，用户后来拷贝的不动。
+enum Clip {
+    private static var mark = 0, at: Date?
+    static func put(_ v: String) {
+        let b = NSPasteboard.general, hide = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        b.declareTypes([.string, hide], owner: nil); b.setString(v, forType: .string); b.setString("", forType: hide)
+        mark = b.changeCount; at = Date()
     }
-    #endif
-    let no = quote(L("取消"))
-    return osa("activate\ndisplay dialog \(quote(text)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\(no), \(quote(L("我已存好")))} cancel button \(no)") != nil
+    static func clear() {
+        guard let at else { return }
+        Thread.sleep(forTimeInterval: max(0, 30 - Date().timeIntervalSince(at)))
+        if NSPasteboard.general.changeCount == mark { NSPasteboard.general.clearContents() }
+    }
 }
-
-/// 把一个密钥显示给坐在电脑前的人。返回是否点了拷贝；内容绝不写到输出里。
-func dlgReveal(_ title: String, _ value: String) -> Bool {
-    #if DEBUG
-    if Fake.dir != nil { Fake.note("revealed", title + "|" + value); return false }
-    #endif
-    let copy = L("拷贝"), close = quote(L("关闭"))
-    return osa("activate\nset r to display dialog \(quote(title)) with title \"AI KeyBox\" default answer \(quote(value)) buttons {\(quote(copy)), \(close)} default button \(close) giving up after 60\nreturn button returned of r") == copy
+/// 沿着父进程往上找，最外面的那个软件就是用户看到的：Claude、终端、编辑器。只用来显示图标，不当依据。
+func callerIcon() -> NSImage? {
+    var pid = getppid(), found: NSImage?
+    for _ in 0..<20 where pid > 1 {
+        if let a = NSRunningApplication(processIdentifier: pid), a.activationPolicy == .regular, a.bundleURL?.pathExtension == "app" { found = a.icon }
+        var info = proc_bsdinfo()
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { break }
+        pid = pid_t(info.pbi_ppid)
+    }
+    return found
+}
+/// 谁在请求，放在一句话的开头。中文界面里英文名后面空一格。
+func asker() -> String {
+    let n = Grant.state.caller?.name ?? D(caller())
+    return !english && n.last?.isASCII == true ? n + " " : n
+}
+/// 窗口上的一张卡片：名称、地址、是不是正式环境。
+func item(_ c: Card, _ sub: String? = nil, must: Bool = false) -> Request.Item {
+    let host = c["host"] ?? "", user = c["user"] ?? "", kind = c["类型"] ?? ""
+    return Request.Item(name: visible(c.name), type: kind, sub: visible(sub ?? (host.isEmpty ? D(kind) : (user.isEmpty ? "" : user + "@") + host)), env: visible(c["环境"] ?? ""), must: must)
 }
 /// 要本人输登录密码或按指纹，每次都要，和卡片权限、全部放行无关。
 func askOwner(_ why: String) throws -> LAContext {
     let c = LAContext()
     #if DEBUG
-    if Fake.dir != nil { guard case .yes = dlgConfirm(why) else { throw fail(L("用户没有确认，没有显示。不要重复请求。")) }; return c }
+    if Fake.dir != nil { guard Fake.reply(Request(title: why)).reply == .yes else { throw fail(L("用户没有确认，没有显示。不要重复请求。")) }; return c }
     #endif
     let done = DispatchSemaphore(value: 0); var ok = false
     c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: why) { r, _ in ok = r; done.signal() }
@@ -158,7 +155,8 @@ func expand(_ ids: [String]) throws -> [Card] {
 /// 禁止的直接拒绝；写着问我、必问，或密文按问我加密的，都要用户放行。
 /// 有长期授权的 Agent 用「问我」的卡片时不再询问，这时返回授权凭据。
 /// self：用户自己在终端里打开会话。系统会要登录密码，那一步就是确认，不再多弹一个窗口。
-func approve(_ cards: [Card], _ target: String, _ command: String, self own: Bool = false) throws -> Grant.Pass? {
+/// target：连接的地址；只是把密钥交给命令时不写。command 是空的，就是打开交互会话。
+func approve(_ cards: [Card], _ target: String?, _ command: String, self own: Bool = false) throws -> Grant.Pass? {
     var asks: [(must: Bool, plainAsk: Bool, rows: [Row])] = []
     func look() throws { asks = []; for c in cards {
         let lv = try level(c), have = stored(c.id), miss = c.secrets.filter { have[$0] == nil }
@@ -179,16 +177,20 @@ func approve(_ cards: [Card], _ target: String, _ command: String, self own: Boo
     let (need, system) = check(pass), who = Grant.state.caller
     guard need, !(own && system && who == nil && caller() == "终端") else { return pass }
     let forever = who != nil && Grant.state.granted != true && !asks.contains(where: \.must)
-    let short = command.count <= 400 ? command : command.prefix(400) + L("…\n（命令太长，共 \(command.count) 字，只显示前 400 字）")
-    let names = cards.map(\.name).joined(separator: comma), ids = cards.map(\.id).joined(separator: ",")
-    let more = system ? L("\n\n放行后，系统还会要你输登录密码。") + (forever ? L("\n选「以后不再问」只输这一次，\(who!.name) 以后直接使用，随时能在 AI KeyBox 设置里关掉。") : "") : ""
-    switch dlgConfirm(L("\(D(caller())) 想使用：\(names)\n目标：\(target)\n\n要执行：\n\(short)") + more, forever: forever) {
+    let ids = cards.map(\.id).joined(separator: ","), name = asker(), record = command.isEmpty ? L("打开交互会话") : command
+    var r = Request(title: target == nil ? L("\(name)想使用密钥") : L("\(name)想连接"), verified: who != nil, icon: callerIcon())
+    r.cards = zip(cards, asks).map { item($0, target, must: $1.must) }
+    if command.isEmpty { r.text = L("连上后可以一直输入命令，不再逐条问你") } else { r.command = command; r.caption = target == nil ? L("在这台 Mac 上执行") : L("连上后执行") }
+    if system { r.note = L("放行后，系统会再要登录密码") }
+    r.yes = L("放行这一次")
+    if forever { r.always = L("以后不再问 \(who!.name)"); r.alwaysNote = system ? L("只输这一次密码，随时能在设置里关掉") : L("随时能在设置里关掉") }
+    switch try dialog(r).reply {
     case .yes: return nil
     case .forever:
-        do { try Grant.on(ids: [who!.id]) } catch { log("被拒绝", ids, command); throw error }
+        do { try Grant.on(ids: [who!.id]) } catch { log("被拒绝", ids, record); throw error }
         return Grant.current()
-    case .nobody: log("没人点", ids, command); throw fail(L("窗口等了 5 分钟没人点，已取消。用户可能不在电脑前，先问用户再试。"))
-    case .no: log("被拒绝", ids, command); throw fail(L("用户点了拒绝。不要重复请求，先问用户。"))
+    case .nobody: log("没人点", ids, record); throw fail(L("窗口等了 5 分钟没人点，已取消。用户可能不在电脑前，先问用户再试。"))
+    case .no: log("被拒绝", ids, record); throw fail(L("用户点了拒绝。不要重复请求，先问用户。"))
     }
 }
 
@@ -308,6 +310,11 @@ func brief(_ c: Card) throws -> [String: Any] {
     return ["id": c.id, "名称": c["名称"] ?? "", "类型": c["类型"] ?? "", "环境": c["环境"] ?? "", "权限": try level(c),
             "地址": host.isEmpty ? "" : (user.isEmpty ? "" : user + "@") + host, "缺密钥": c.secrets.filter { have[$0] == nil }]
 }
+/// 地址和账号齐了，能直接连。
+func connectable(_ c: Card) -> Bool {
+    let has = { (k: String) in !(c[k] ?? "").isEmpty }, kind = c["类型"] ?? ""
+    return has("host") && (kind == "服务器" ? has("user") : kind == "数据库" && has("引擎"))
+}
 func rev(_ c: Card) -> String { SHA256.hash(data: fm.contents(atPath: c.path) ?? Data()).map { String(format: "%02x", $0) }.joined() }
 
 func newCard(_ id: String, _ kind: String, _ name: String) throws {
@@ -405,7 +412,7 @@ func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
     }
     switch op {
     case "list":
-        let cards = try allCards().map { c in try brief(c).merging(["归属": c["归属"] ?? "", "文本": mask((c.f.map(\.v) + [c.id, D(c["类型"] ?? "")] + c.f.map(\.k) + [c.body]).joined(separator: " ")).lowercased()]) { a, _ in a } }
+        let cards = try allCards().map { c in try brief(c).merging(["归属": c["归属"] ?? "", "可连接": connectable(c), "文本": mask((c.f.map(\.v) + [c.id, D(c["类型"] ?? "")] + c.f.map(\.k) + [c.body]).joined(separator: " ")).lowercased()]) { a, _ in a } }
         return ["cards": cards, "ready": !recipients("ask").isEmpty && !fromOther(), "other": fromOther(), "types": fieldsOf.map(\.k), "open": openedAll() != nil]
     case "card": return try card(s("id"))
     case "enable": try enable(s("identity")); return [:]
@@ -467,7 +474,7 @@ func api(_ op: String, _ q: [String: Any]) throws -> [String: Any] {
         let looser = order.firstIndex(of: want)! > order.firstIndex(of: try level(c))!, tight = ["必问", "禁止"].contains(want), was = try strict(c)
         let opens = stored(c.id).values.contains { $0.level != levels[want]! || tight != was }
         let what = want == "自动" ? L("以后 AI 直接使用，不再问你") : want == "问我" ? L("以后 AI 使用时会问你，有长期授权的 Agent 直接使用") : L("以后 AI 可以请求使用，每次都问你")
-        if looser && !opens { guard case .yes = dlgConfirm(L("「\(c.name)」改成\(D(want))？\n\n\(what)。")) else { throw fail(L("没有确认，权限没变。")) } }
+        if looser && !opens { guard try dialog(Request(title: L("把「\(c.name)」改成\(D(want))？"), text: what, yes: L("改成\(D(want))"), no: L("取消"))).reply == .yes else { throw fail(L("没有确认，权限没变。")) } }
         let why = L("把「\(c.name)」改成\(D(want))") + (looser ? L("：\(what)") : ""), ring: Keyring
         if looser && opens { do { ring = Keyring(try askOwner(why)) } catch { throw fail(L("没有确认，权限没变。")) } }
         else { ring = Keyring(why); if !looser { ring.pass = Grant.current() } }   // 收紧不用登录密码
